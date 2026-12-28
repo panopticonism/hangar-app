@@ -43,6 +43,8 @@ public struct Thread: Identifiable, Sendable, Equatable {
     public var review: Review?
     /// Its Claude has finished what you asked, and you haven't looked yet.
     public var ready = false
+    /// Its pull requests are all merged or closed.
+    public var finished = false
 
     public var detail: String {
         let repos = Set(worktrees.map(\.repo)).sorted()

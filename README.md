@@ -10,6 +10,7 @@ Run several Claude Code sessions at once, from any app. Hangar is a search panel
 - **At a glance:** who's waiting on you, plus each one's branch, pull request, CI, issue and uncommitted files.
 - **In the menu bar:** the icon lights up with a count, green when a Claude has finished and orange when one is asking you something.
 - **Labels:** park what you can't finish yet, like *Waiting on someone*. It moves to the bottom until its Claude needs you.
+- **Cleaning up:** tickets and reviews whose pull requests are merged or closed gather under *Done*, and one shortcut deletes them. Anything with unsaved work stays.
 - **Changes in your editor:** side by side in VS Code, VSCodium, Cursor and Windsurf, or as a diff file in others.
 - **Tickets:** type an ID or paste a Linear or GitHub issue, pick the repos, and Hangar makes a branch and worktree in each. A chat can become a ticket and keep its conversation.
 - **Reviews:** paste a pull request link. Claude reviews it in a worktree of its own and tells you what it found.
@@ -29,7 +30,7 @@ Rather work in your editor? [Hangar for VS Code](https://github.com/panopticonis
 | ⌘D, ⌘O | Open its changes, or its folder, in your editor |
 | ⌘G, ⌘T | Open its pull request, or its Linear or GitHub issue (with ⇧, the second one) |
 | ⌘L | Label it |
-| ⌘⌫ | Delete it |
+| ⌘⌫, ⇧⌘⌫ | Delete it, or everything that's done |
 | ⌘P | Pin: stay open when you click elsewhere |
 | ⇧⏎ | New line in Claude's prompt |
 | ⌘+ ⌘− ⌘0 | Text size |

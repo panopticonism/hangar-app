@@ -69,10 +69,10 @@ struct RootView: View {
             }
         }
         .overlay {
-            if let r = model.confirming {
+            if let c = model.confirming {
                 ZStack {
                     SwiftUI.Color.black.opacity(0.5).onTapGesture { model.confirming = nil }
-                    ConfirmView(model: model, removal: r)
+                    ConfirmView(model: model, confirming: c)
                 }
             }
         }
@@ -213,21 +213,21 @@ struct ActionButtons: View {
 
 struct ConfirmView: View {
     @Bindable var model: AppModel
-    let removal: Removal
+    let confirming: AppModel.Confirming
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                Text(removal.blocked == nil ? "Delete “\(removal.thread.title)”?" : "“\(removal.thread.title)” can't be deleted yet")
+                Text(title)
                     .font(.system(size: 15, weight: .medium)).lineLimit(2)
                 Text(message).font(.system(size: 12.5)).foregroundStyle(Theme.quiet).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
             }
             .padding(20)
             Rectangle().fill(Theme.rule).frame(height: 1)
             HStack(spacing: 8) {
-                if removal.blocked == nil {
+                if confirming.canDelete {
                     choice("Cancel", selected: !model.deleteSelected, color: .white.opacity(0.22)) { model.confirming = nil }
-                    choice("Delete", selected: model.deleteSelected, color: SwiftUI.Color(.sRGB, red: 0.78, green: 0.22, blue: 0.2)) { model.delete(removal) }
+                    choice("Delete", selected: model.deleteSelected, color: SwiftUI.Color(.sRGB, red: 0.78, green: 0.22, blue: 0.2)) { model.confirmDelete() }
                 } else {
                     choice("OK", selected: true, color: .white.opacity(0.22)) { model.confirming = nil }
                 }
@@ -260,7 +260,29 @@ struct ConfirmView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private var title: String {
+        switch confirming {
+        case .one(let r): r.blocked == nil ? "Delete “\(r.thread.title)”?" : "“\(r.thread.title)” can't be deleted yet"
+        case .all(let c): c.removals.isEmpty ? "Nothing can be cleaned up yet" : c.removals.count == 1 ? "Clean up 1 that's done?" : "Clean up \(c.removals.count) that are done?"
+        }
+    }
+
     private var message: String {
+        switch confirming { case .one(let r): message(r); case .all(let c): message(c) }
+    }
+
+    private func message(_ c: Cleanup) -> String {
+        func list(_ all: [String]) -> String { all.prefix(8).map { "• \($0)" }.joined(separator: "\n") + (all.count > 8 ? "\n…and \(all.count - 8) more" : "") }
+        var parts: [String] = []
+        if !c.removals.isEmpty {
+            parts.append(list(c.removals.map(\.thread.title)))
+            parts.append("This deletes their worktrees and local branches, and files git ignores, like .env. Conversations stay in Claude Code's history.")
+        }
+        if !c.kept.isEmpty { parts.append((c.removals.isEmpty ? "" : "Kept:\n") + list(c.kept.map { "\($0.title): \($0.why)" })) }
+        return parts.joined(separator: "\n\n")
+    }
+
+    private func message(_ removal: Removal) -> String {
         let t = removal.thread
         if let why = removal.blocked { return why + " Commit and push, or discard it, first." }
         if let r = t.review {
@@ -457,8 +479,17 @@ struct ListView: View {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(results.enumerated()), id: \.element.id) { i, t in
                             if model.newChatTitle == nil, i == 0 || Search.heading(results[i - 1]) != Search.heading(t) {
-                                Text(Search.heading(t))
-                                    .font(.system(size: 11, weight: .semibold))
+                                HStack {
+                                    Text(Search.heading(t)).font(.system(size: 11, weight: .semibold))
+                                    Spacer()
+                                    if Search.group(t) == .done {
+                                        Button { model.askToCleanUp() } label: {
+                                            HStack(spacing: 5) { Text("Clean up").font(.system(size: 11)); KeyText(key: "⇧⌘⌫") }.contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("Delete everything that's done")
+                                    }
+                                }
                                     .foregroundStyle(Theme.quiet)
                                     .padding(.horizontal, 12)
                                     .padding(.top, i == 0 ? 2 : 10)

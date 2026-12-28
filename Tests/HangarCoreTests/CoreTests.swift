@@ -367,3 +367,23 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     #expect(Search.heading(t) == "Ready for you")
     #expect(store.threads(running: [:]).first?.ready == false)
 }
+
+@Test func cleansUpOnlyWhatIsDoneAndSaved() throws {
+    let p = try tempHome(), root = p.home.appending(path: "projects").path
+    try sh("""
+    git init -q -b main '\(root)/app'; cd '\(root)/app'; git config user.name t; git config user.email t@t; git commit -q --allow-empty -m x
+    for t in a-1 a-2 a-3 a-4 a-5; do git worktree add -q -b $t "\(root)/app.worktrees/$t"; done
+    echo x > '\(root)/app.worktrees/a-2/new'; cd '\(root)/app.worktrees/a-3'; git commit -q --allow-empty -m mine
+    """)
+    let store = ThreadStore(paths: p); try store.setStart(root); try store.setLabel("Later", on: "A-4")
+    let all = store.threads(running: [:]).sorted { $0.id < $1.id }.map { t in var t = t; t.finished = t.id != "A-5"; return t }
+    #expect(all.map(Search.heading) == ["Done", "Done", "Done", "Later", "Recent"])
+    #expect(Search.results(all, query: "").last?.finished == true)
+    let plan = Cleanup.plan(all, heads: [:])
+    #expect(plan.removals.map(\.thread.id) == ["A-1"])
+    #expect(plan.kept.map(\.title) == ["A-2", "A-3"])
+    // Pushed with its pull request, though the remote branch is gone
+    let head = try #require(Shell.git(root + "/app.worktrees/a-3", "rev-parse", "HEAD")).trimmingCharacters(in: .newlines)
+    let dir = try #require(all[2].worktrees.first).dir
+    #expect(Cleanup.plan(all, heads: [dir: head]).removals.map(\.thread.id) == ["A-1", "A-3"])
+}

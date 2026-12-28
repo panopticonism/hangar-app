@@ -139,11 +139,11 @@ final class PanelController: NSObject, NSWindowDelegate {
     private func handle(_ e: NSEvent) -> Bool {
         let mods = e.modifierFlags.intersection([.command, .shift, .option, .control])
         let key = Int(e.keyCode)
-        if let r = model.confirming {
+        if let c = model.confirming {
             switch key {
             case kVK_Escape: model.confirming = nil
-            case kVK_Tab, kVK_LeftArrow, kVK_RightArrow: if r.blocked == nil { model.deleteSelected.toggle() }
-            case kVK_Return, kVK_ANSI_KeypadEnter: if r.blocked == nil, model.deleteSelected { model.delete(r) } else { model.confirming = nil }
+            case kVK_Tab, kVK_LeftArrow, kVK_RightArrow: if c.canDelete { model.deleteSelected.toggle() }
+            case kVK_Return, kVK_ANSI_KeypadEnter: if model.deleteSelected { model.confirmDelete() } else { model.confirming = nil }
             default: break
             }
             return true
@@ -197,6 +197,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             default: break
             }
         }
+        if mods == [.command, .shift], model.screen == .list, key == kVK_Delete { model.askToCleanUp(); return true }
         if mods == [.command, .shift], !labelling, e.charactersIgnoringModifiers?.lowercased() == "n" { model.nameTicket(); return true }
         if mods == [.command, .shift], let c = e.charactersIgnoringModifiers?.uppercased(), ["G", "T"].contains(c) {
             _ = model.act(shortcut: "⇧⌘\(c)")

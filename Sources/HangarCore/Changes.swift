@@ -141,3 +141,25 @@ public struct Removal: Sendable, Equatable {
         return nil
     }
 }
+
+/// Deleting everything that's done, except what has work that exists nowhere else.
+public struct Cleanup: Sendable, Equatable {
+    public struct Kept: Sendable, Equatable {
+        public var title: String, why: String
+        public init(title: String, why: String) { self.title = title; self.why = why }
+    }
+    public var removals: [Removal] = []
+    public var kept: [Kept] = []
+
+    public static func plan(_ threads: [Thread], heads: [String: String]) -> Cleanup {
+        var out = Cleanup()
+        for t in threads where Search.group(t) == .done {
+            let r = Removal.plan(t, heads: heads)
+            if let why = r.blocked { out.kept.append(Kept(title: t.title, why: why)) }
+            else if !r.losing.isEmpty {
+                out.kept.append(Kept(title: t.title, why: "Its worktree has \(r.losing.count == 1 ? r.losing[0] : "\(r.losing.count) changes")."))
+            } else { out.removals.append(r) }
+        }
+        return out
+    }
+}

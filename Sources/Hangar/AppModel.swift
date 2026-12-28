@@ -127,7 +127,11 @@ final class AppModel {
         }
     }
     /// What you're being asked to delete, and whether Delete (rather than Cancel) is selected.
-    var confirming: Removal?
+    var confirming: Confirming?
+    enum Confirming: Equatable {
+        case one(Removal), all(Cleanup)
+        var canDelete: Bool { switch self { case .one(let r): r.blocked == nil; case .all(let c): !c.removals.isEmpty } }
+    }
     var deleteSelected = true
     /// What's being made, while it takes a moment.
     private(set) var busy: String?
@@ -271,6 +275,7 @@ final class AppModel {
             if t.state == .stopped, sessions[t.id]?.running == true { t.state = .idle }
             if t.ready, screen == .conversation(t.id), isWatched() { seen[t.id] = t.at }
             if seen[t.id] == t.at { t.ready = false }
+            t.finished = isFinished(t)
             return t
         }
         if next != threads { threads = next }
@@ -593,7 +598,7 @@ final class AppModel {
         Task {
             let plan = await Task.detached { Removal.plan(t, heads: heads) }.value
             deleteSelected = true
-            confirming = plan
+            confirming = .one(plan)
         }
     }
 
@@ -614,27 +619,78 @@ final class AppModel {
         return true
     }
 
-    func delete(_ r: Removal) {
-        confirming = nil
-        guard r.blocked == nil else { return }
-        let id = r.thread.id, heads = heads(of: r.thread), paths = store.paths
+    /// A chat can go on after its pull request, so only tickets and reviews finish.
+    private func isFinished(_ t: Thread) -> Bool {
+        if let r = t.review { return pullRequests[r.url].map { !$0.isOpen } ?? false }
+        return !t.worktrees.isEmpty && changes(of: t) == 0 && t.worktrees.allSatisfy { pullRequests[$0.dir].map { !$0.isOpen } ?? false }
+    }
+
+    func askToCleanUp() {
+        guard busy == nil else { return }
+        let done = threads.filter { Search.group($0) == .done }
+        guard !done.isEmpty else { problem = "Nothing to clean up. Tickets and reviews are done when their pull requests are merged or closed."; return }
+        busy = "Checking what's safe to delete…"
         Task {
-            guard await stop(id) else { problem = "Its Claude didn't stop, so nothing was deleted."; return }
-            // Someone may have opened it elsewhere while you were asked
-            if await Task.detached(operation: { Running.claudes()[id] }).value != nil {
-                problem = "Its Claude is running in another app, so nothing was deleted."
-                return
+            defer { busy = nil }
+            // A closed one can have been opened again
+            for t in done {
+                for (key, dir) in t.review.map({ [($0.url, nil)] }) ?? t.worktrees.map({ ($0.dir, Optional($0.dir)) }) where pullRequests[key]?.state == .closed {
+                    if case .found(let p) = await Task.detached(operation: { PullRequest.look(url: dir == nil ? key : nil, dir: dir) }).value { pullRequests[key] = p }
+                }
             }
-            sessions[id] = nil
-            if lastConversation == id { lastConversation = nil }
-            if screen != .list { show(.list) }
-            if let failed = await Task.detached(operation: { r.run(paths: paths, heads: heads) }).value { problem = failed } else {
-                try? store.setLabel(nil, on: id)
-                threads.removeAll { $0.id == id }
-                highlighted = min(highlighted, max(0, rowCount - 1))
-            }
-            refresh()
+            let elsewhere = done.filter { $0.pid != nil && sessions[$0.id]?.running != true }
+            let safe = done.filter { t in isFinished(t) && !elsewhere.contains { $0.id == t.id } }
+            let heads = safe.reduce(into: [String: String]()) { $0.merge(self.heads(of: $1)) { a, _ in a } }
+            var plan = await Task.detached { Cleanup.plan(safe, heads: heads) }.value
+            plan.kept += elsewhere.map { .init(title: $0.title, why: "Its Claude is running in another app.") }
+            guard screen == .list, visible, confirming == nil else { return }
+            deleteSelected = true
+            confirming = .all(plan)
         }
+    }
+
+    func confirmDelete() {
+        guard let c = confirming, c.canDelete else { confirming = nil; return }
+        confirming = nil
+        switch c {
+        case .one(let r):
+            Task {
+                if let p = await delete(r) { problem = p }
+                refresh()
+            }
+        case .all(let c):
+            guard busy == nil else { return }
+            busy = "Cleaning up…"
+            Task {
+                defer { busy = nil }
+                var failed: [String] = []
+                for r in c.removals {
+                    // Unless you've gone back to it meanwhile
+                    guard let t = thread(r.thread.id), Search.group(t) == .done, screen != .conversation(t.id) else { continue }
+                    if let p = await delete(r) { failed.append("\(r.thread.title): \(p)") }
+                }
+                if let first = failed.first { problem = failed.count == 1 ? first : "\(first) \(failed.count - 1) more couldn't be deleted either." }
+                refresh()
+            }
+        }
+    }
+
+    /// Returns what went wrong, if anything.
+    private func delete(_ r: Removal) async -> String? {
+        let id = r.thread.id, heads = heads(of: r.thread), paths = store.paths
+        guard await stop(id) else { return "Its Claude didn't stop, so nothing was deleted." }
+        // Someone may have opened it elsewhere while you were asked
+        if await Task.detached(operation: { Running.claudes()[id] }).value != nil {
+            return "Its Claude is running in another app, so nothing was deleted."
+        }
+        sessions[id] = nil
+        if lastConversation == id { lastConversation = nil }
+        if current?.id == id, screen != .list { show(.list) }
+        if let failed = await Task.detached(operation: { r.run(paths: paths, heads: heads) }).value { return failed }
+        try? store.setLabel(nil, on: id)
+        threads.removeAll { $0.id == id }
+        highlighted = min(highlighted, max(0, rowCount - 1))
+        return nil
     }
 
     // MARK: Conversations
