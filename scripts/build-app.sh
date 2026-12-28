@@ -4,16 +4,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-FLAGS=(-c release)
-if [[ "${1:-}" == "--zip" ]]; then FLAGS+=(--arch arm64 --arch x86_64); fi
-swift build "${FLAGS[@]}" --product Hangar
-BIN="$(swift build "${FLAGS[@]}" --show-bin-path)"
+# One at a time: Xcode 26 can't build SwiftTerm's plugin for both at once
+ARCHS=("$(uname -m)")
+if [[ "${1:-}" == "--zip" ]]; then ARCHS=(arm64 x86_64); fi
+BINS=()
+for a in "${ARCHS[@]}"; do
+  swift build -c release --arch "$a" --product Hangar
+  BIN="$(swift build -c release --arch "$a" --show-bin-path)"
+  BINS+=("$BIN/Hangar")
+done
 
 APP=build/Hangar.app
 rm -rf "$APP.new"
 mkdir -p "$APP.new/Contents/MacOS" "$APP.new/Contents/Resources"
 cp Resources/Info.plist "$APP.new/Contents/"
-cp "$BIN/Hangar" "$APP.new/Contents/MacOS/"
+lipo -create "${BINS[@]}" -output "$APP.new/Contents/MacOS/Hangar"
 cp Resources/menubar.png Resources/menubar-lit.png Resources/AppIcon.icns "$APP.new/Contents/Resources/"
 cp .build/checkouts/SwiftTerm/LICENSE "$APP.new/Contents/Resources/SwiftTerm-LICENSE.txt"
 for b in "$BIN"/*.bundle; do [[ -e "$b" ]] && ditto "$b" "$APP.new/Contents/Resources/$(basename "$b")"; done
