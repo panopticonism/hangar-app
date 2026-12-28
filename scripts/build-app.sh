@@ -11,7 +11,10 @@ BINS=()
 for a in "${ARCHS[@]}"; do
   swift build -c release --arch "$a" --product Hangar
   BIN="$(swift build -c release --arch "$a" --show-bin-path)"
-  BINS+=("$BIN/Hangar")
+  # Newer Xcodes build both in the same folder
+  mkdir -p build
+  cp "$BIN/Hangar" "build/Hangar-$a"
+  BINS+=("build/Hangar-$a")
 done
 
 APP=build/Hangar.app
@@ -19,6 +22,7 @@ rm -rf "$APP.new"
 mkdir -p "$APP.new/Contents/MacOS" "$APP.new/Contents/Resources"
 cp Resources/Info.plist "$APP.new/Contents/"
 lipo -create "${BINS[@]}" -output "$APP.new/Contents/MacOS/Hangar"
+rm -f "${BINS[@]}"
 cp Resources/menubar.png Resources/menubar-lit.png Resources/AppIcon.icns "$APP.new/Contents/Resources/"
 cp .build/checkouts/SwiftTerm/LICENSE "$APP.new/Contents/Resources/SwiftTerm-LICENSE.txt"
 for b in "$BIN"/*.bundle; do [[ -e "$b" ]] && ditto "$b" "$APP.new/Contents/Resources/$(basename "$b")"; done
@@ -30,6 +34,7 @@ echo "Built $APP"
 if [[ "${1:-}" == "--zip" ]]; then
   rm -f build/Hangar.zip
   ditto -c -k --keepParent "$APP" build/Hangar.zip
+  lipo "$APP/Contents/MacOS/Hangar" -verify_arch arm64 x86_64
   echo "Packed build/Hangar.zip"
 fi
 
