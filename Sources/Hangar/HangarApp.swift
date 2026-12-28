@@ -106,7 +106,7 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             it.state = i == HotKey.selected ? .on : .off
             shortcuts.addItem(it)
         }
-        let sub = NSMenuItem(title: HotKey.failed ? "Shortcut (in use by another app)" : "Shortcut", action: nil, keyEquivalent: "")
+        let sub = NSMenuItem(title: HotKey.failed ? "Open Hangar With (\(HotKey.choices[HotKey.selected].label) is taken by another app)" : "Open Hangar With: \(HotKey.choices[HotKey.selected].label)", action: nil, keyEquivalent: "")
         sub.submenu = shortcuts
         menu.addItem(sub)
         let editors = NSMenu()
@@ -116,7 +116,7 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             it.state = e.id == Editor.current?.id ? .on : .off
             editors.addItem(it)
         }
-        let editor = NSMenuItem(title: "Editor", action: nil, keyEquivalent: "")
+        let editor = NSMenuItem(title: "Open Code In: \(Editor.current?.name ?? "No Editor Found")", action: nil, keyEquivalent: "")
         editor.submenu = editors
         menu.addItem(editor)
         let login = item("Open at Login", #selector(toggleLogin))
