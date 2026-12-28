@@ -1,7 +1,7 @@
 // Draws Resources/AppIcon.icns and menubar.png: swift scripts/make-icons.swift
 import AppKit
 
-/// A closed hangar with a prompt in its door, on a 24-unit square. The extension's is an open outline.
+/// A closed hangar with a prompt in its door, on a 24-unit square.
 func mark(_ s: CGFloat) -> NSBezierPath {
     let p = NSBezierPath()
     p.move(to: .init(x: 2, y: 4))

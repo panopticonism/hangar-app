@@ -37,7 +37,7 @@ struct RootView: View {
     var body: some View {
         Group {
             switch model.screen {
-            case .list: ListView(model: model)
+            case .list: if model.needsStart { SetupView(model: model) } else { ListView(model: model) }
             case .conversation(let id):
                 if let s = model.sessions[id] { ConversationView(model: model, session: s, pin: pin) }
             case .label(let id): if let t = model.thread(id) { LabelView(model: model, thread: t) }
@@ -243,8 +243,7 @@ struct ConfirmView: View {
         if let why = removal.blocked { return why + " Commit and push, or discard it, first." }
         let running = model.sessions[t.id]?.running == true ? "Its Claude stops. " : ""
         let kept = "The conversation stays in Claude Code's history (claude --resume)."
-        guard !t.worktrees.isEmpty else { return "\(running)It goes from Hangar and the editor's sidebar. \(kept)" }
-        if t.kind == .chat { return "\(running)Its worktrees stay, as tickets of their own. \(kept)" }
+        guard !t.worktrees.isEmpty else { return "\(running)It goes from Hangar. \(kept)" }
         let list = t.worktrees.map { "• \($0.repo): \($0.branch)" }.joined(separator: "\n")
         return "\(running)This deletes these worktrees and their local branches:\n\(list)\n\nEverything in them is pushed. Files git ignores, like .env, go too. \(kept)"
     }
@@ -315,6 +314,43 @@ struct LabelView: View {
     }
 }
 
+/// The first thing Hangar shows, until it knows where to start.
+struct SetupView: View {
+    let model: AppModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 12) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72)
+                Text("Where should Hangar start?").font(.system(size: 20, weight: .semibold))
+                Text("Pick the folder your repos are in, or a single repo. New chats start there, and its git worktrees show up as tickets.")
+                    .font(.system(size: 13)).foregroundStyle(Theme.quiet).lineSpacing(3)
+                    .multilineTextAlignment(.center).frame(width: 400)
+                Button { model.chooseStart() } label: {
+                    HStack(spacing: 8) { Text("Choose Folder…").fontWeight(.semibold); Text("⏎").opacity(0.8) }
+                        .font(.system(size: 13)).foregroundStyle(.white)
+                        .padding(.horizontal, 20).frame(height: 34)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(SwiftUI.Color.white.opacity(0.22)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 8)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Rectangle().fill(Theme.rule).frame(height: 1)
+            HStack(spacing: 16) {
+                Hint(key: "esc", what: "Hide")
+                Spacer()
+                Text("You can change it later in Settings.").foregroundStyle(Theme.quiet)
+                Hint(key: "⌘,", what: "Settings")
+            }
+            .font(.system(size: 12))
+            .padding(.horizontal, 20)
+            .frame(height: 34)
+        }
+    }
+}
+
 struct ListView: View {
     @Bindable var model: AppModel
     private static let newRow = "new"
@@ -342,11 +378,7 @@ struct ListView: View {
                             row(results.count, icon: "plus", title: "New chat: \(title)", thread: nil)
                                 .id(Self.newRow)
                         } else if results.isEmpty, model.loaded {
-                            if model.roots.isEmpty {
-                                row(0, icon: "folder.badge.plus", title: "Add a project: a repo, or the folder your repos are in", thread: nil)
-                            } else {
-                                Text("No chats yet. Type a message to start one.").foregroundStyle(Theme.quiet).padding(12)
-                            }
+                            Text("No chats yet. Type a message to start one.").foregroundStyle(Theme.quiet).padding(12)
                         }
                     }
                     .padding(8)
@@ -375,11 +407,7 @@ struct ListView: View {
             Image(systemName: icon).font(.system(size: 13)).foregroundStyle(Theme.quiet).frame(width: 18)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.system(size: 14)).lineLimit(1)
-                if let thread {
-                    FactsView(model: model, thread: thread, keys: i == model.highlighted)
-                } else if model.roots.count > 1, let p = model.project {
-                    Text("In \((p as NSString).lastPathComponent)").font(.system(size: 12)).foregroundStyle(Theme.quiet)
-                }
+                if let thread { FactsView(model: model, thread: thread, keys: i == model.highlighted) }
             }
             Spacer(minLength: 8)
             if let t = thread, t.state != .stopped {

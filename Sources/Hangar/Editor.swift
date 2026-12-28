@@ -1,8 +1,7 @@
 import AppKit
 import HangarCore
 
-/// The editor changes and folders open in: the one you picked, else the one the extension runs in, else
-/// the first one installed.
+/// The editor changes and folders open in: the one you picked, else the first one installed.
 struct Editor {
     let id: String
     let name: String
@@ -18,8 +17,7 @@ struct Editor {
     static var current: Editor? {
         let all = installed
         let picked = UserDefaults.standard.string(forKey: "editor")
-        let extensionApp = ThreadStore().editorStatus()?.app
-        return all.first { $0.id == picked } ?? all.first { $0.url.path == extensionApp } ?? all.first
+        return all.first { $0.id == picked } ?? all.first
     }
 
     /// Hangar's panel never makes Hangar the active app, so macOS won't let the editor come forward by itself.

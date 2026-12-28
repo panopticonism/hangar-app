@@ -28,8 +28,6 @@ public struct Thread: Identifiable, Sendable, Equatable {
     public var folder: String
     public var root: String
     public var worktrees: [Worktree]
-    /// The branch a ticket was started with, before it has worktrees.
-    public var plannedBranch: String?
     /// The conversation to resume.
     public var session: String?
     public var state: AgentState
@@ -57,115 +55,70 @@ struct ChatRecord: Codable {
     var id: String
     var title: String?
     var root: String?
-    var cwd: String?
     var session: String?
     var at: Double?
 }
-struct AgentRecord: Decodable { var ticket: String; var state: String; var session: String?; var at: Double? }
-struct DraftRecord: Decodable { var ticket: String; var root: String?; var branch: String?; var branches: [String]?; var at: Double? }
-struct ReviewRecord: Decodable { var id: String; var root: String?; var dir: String? }
-struct EpicRecord: Decodable { var id: String; var root: String?; var tickets: [String]? }
-/// What the VS Code extension says about its window.
-public struct EditorStatus: Decodable, Sendable {
-    public var scheme: String?
-    public var `extension`: String?
-    public var app: String?
-    public var workspace: String?
-    public var at: Double?
-}
+struct StatusRecord: Decodable { var thread: String; var state: String; var session: String?; var at: Double? }
+struct Settings: Codable { var start: String? }
 
-/// Reads chats and tickets from the extension's files, git and the running Claudes. Only adds new
-/// chats; it never changes or removes what the extension wrote.
+/// Reads chats and tickets from Hangar's files, git and the running Claudes.
 public final class ThreadStore: @unchecked Sendable {
     public let paths: Paths
     private let lock = NSLock()
-    private var kept: [String] = []
-    /// Projects seen before, so deleting a project's last chat doesn't lose the project.
-    public var remembered: [String] {
-        get { lock.withLock { kept } }
-        set { lock.withLock { kept = newValue } }
-    }
     private var read: [String: (size: UInt64, facts: Facts)] = [:]
 
     public init(paths: Paths = Paths()) { self.paths = paths }
 
-    public func editorStatus() -> EditorStatus? {
-        try? JSONDecoder().decode(EditorStatus.self, from: Data(contentsOf: paths.status))
+    /// The folder new chats start in and tickets are looked for in. Nil until you've picked one, or when it's gone.
+    public var start: String? {
+        (try? JSONDecoder().decode(Settings.self, from: Data(contentsOf: paths.settings)))?.start
+            .flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
     }
 
-    /// Project folders: the extension window's, and every one a chat, ticket, review or epic is listed under.
-    public func roots() -> [String] { roots(remembered) }
-    public func roots(remembering dirs: [String]) -> [String] { roots(dirs) }
-    private func roots(_ remembered: [String]) -> [String] {
-        var found: [String] = []
-        // <root>/.hangar/<name>.code-workspace
-        if let w = editorStatus()?.workspace {
-            let dir = URL(filePath: w).deletingLastPathComponent()
-            if dir.lastPathComponent == ".hangar" { found.append(dir.deletingLastPathComponent().path) }
-        }
-        found += jsonRecords(ChatRecord.self, in: paths.chats).sorted { ($0.at ?? 0) > ($1.at ?? 0) }.compactMap(\.root)
-        found += jsonRecords(DraftRecord.self, in: paths.drafts).compactMap(\.root)
-        found += jsonRecords(ReviewRecord.self, in: paths.reviews).compactMap(\.root)
-        found += jsonRecords(EpicRecord.self, in: paths.epics).compactMap(\.root)
-        found += remembered
-        var seen = Set<String>()
-        return found.filter { FileManager.default.fileExists(atPath: $0) && seen.insert($0).inserted }
+    public func setStart(_ dir: String) throws {
+        try FileManager.default.createDirectory(at: paths.data, withIntermediateDirectories: true)
+        try JSONEncoder().encode(Settings(start: dir)).write(to: paths.settings, options: .atomic)
     }
 
     public func threads(running: [String: pid_t]) -> [Thread] {
         lock.lock(); defer { lock.unlock() }
-        let agents = Dictionary(jsonRecords(AgentRecord.self, in: paths.agents).map { ($0.ticket, $0) }, uniquingKeysWith: { a, _ in a })
-        let roots = roots(kept)
+        let status = Dictionary(jsonRecords(StatusRecord.self, in: paths.status).map { ($0.thread, $0) }, uniquingKeysWith: { a, _ in a })
+        let start = start, chats = jsonRecords(ChatRecord.self, in: paths.chats)
 
         func state(_ name: String) -> AgentState {
             // The hooks can miss an ending (a closed window), so only a running Claude counts
             guard running[name] != nil else { return .stopped }
-            return AgentState(rawValue: agents[name]?.state ?? "") ?? .idle
+            return AgentState(rawValue: status[name]?.state ?? "") ?? .idle
         }
         func session(_ name: String, own: String?, folder: String) -> String? {
-            [agents[name]?.session, own].compactMap { $0 }.filter { !$0.isEmpty }
+            [status[name]?.session, own].compactMap { $0 }.filter { !$0.isEmpty }
                 .first { FileManager.default.fileExists(atPath: paths.transcript(session: $0, folder: folder).path) }
         }
 
-        let repos = roots.flatMap { Git.repos(in: $0) + Git.plainFolders(in: $0) }
+        let repos = Set(chats.compactMap(\.root) + [start].compactMap { $0 }).flatMap { Git.repos(in: $0) + Git.plainFolders(in: $0) }
         func facts(_ session: String?, _ folder: String) -> Facts {
             session.map { self.facts(of: paths.transcript(session: $0, folder: folder), repos: repos) } ?? Facts()
         }
 
         var out: [Thread] = []
-        for c in jsonRecords(ChatRecord.self, in: paths.chats) {
-            guard let folder = c.cwd ?? c.root ?? roots.first else { continue }
+        for c in chats {
+            guard let folder = c.root ?? start else { continue }
             let name = "chat:\(c.id)"
             let s = session(name, own: c.session, folder: folder)
             let f = facts(s, folder)
             let title = f.title ?? c.title ?? "New chat"
-            out.append(Thread(id: name, kind: .chat, title: title, folder: folder, root: c.root ?? folder, worktrees: [],
-                              plannedBranch: nil, session: s, state: state(name), pid: running[name],
-                              at: Date(timeIntervalSince1970: max(agents[name]?.at ?? 0, c.at ?? 0)), checkout: f.checkout, prURL: f.prURL))
+            out.append(Thread(id: name, kind: .chat, title: title, folder: folder, root: folder, worktrees: [],
+                              session: s, state: state(name), pid: running[name],
+                              at: Date(timeIntervalSince1970: max(status[name]?.at ?? 0, c.at ?? 0)), checkout: f.checkout, prURL: f.prURL))
         }
 
-        func real(_ p: String) -> String { URL(filePath: p).resolvingSymlinksInPath().path }
-        let drafts = jsonRecords(DraftRecord.self, in: paths.drafts)
-        let reviewDirs = Set(jsonRecords(ReviewRecord.self, in: paths.reviews).compactMap(\.dir).map(real))
-        let epics = jsonRecords(EpicRecord.self, in: paths.epics)
-        // An epic's tickets share its Claude, and epics aren't in this app yet
-        let inEpics = Set(epics.flatMap { [$0.id] + ($0.tickets ?? []) })
-        var byTicket: [String: [Worktree]] = [:]
-        for w in roots.flatMap({ Git.worktrees(root: $0) }) where !reviewDirs.contains(real(w.dir)) {
-            let owner = drafts.first { ([$0.branch].compactMap { $0 } + ($0.branches ?? [])).contains(w.branch) }?.ticket
-                ?? Git.ticket(of: w.branch)
-            if byTicket[owner]?.contains(where: { $0.dir == w.dir }) != true { byTicket[owner, default: []].append(w) }
-        }
-        for d in drafts where byTicket[d.ticket] == nil { byTicket[d.ticket] = [] }
-        for i in out.indices { out[i].worktrees = byTicket[out[i].id] ?? [] }
-        for (name, wts) in byTicket where !name.contains(":") && !inEpics.contains(name) {
-            let draft = drafts.first { $0.ticket == name }
-            guard let root = roots.first(where: { r in wts.contains { $0.root == r } }) ?? draft?.root ?? roots.first else { continue }
-            let s = session(name, own: nil, folder: root)
-            out.append(Thread(id: name, kind: .ticket, title: name, folder: root, root: root,
-                              worktrees: wts.sorted { $0.repo < $1.repo }, plannedBranch: draft?.branch,
-                              session: s, state: state(name), pid: running[name],
-                              at: Date(timeIntervalSince1970: max(agents[name]?.at ?? 0, draft?.at ?? 0)), prURL: facts(s, root).prURL))
+        if let start {
+            for (name, wts) in Dictionary(grouping: Git.worktrees(root: start), by: { Git.ticket(of: $0.branch) }) {
+                let s = session(name, own: nil, folder: start)
+                out.append(Thread(id: name, kind: .ticket, title: name, folder: start, root: start,
+                                  worktrees: wts.sorted { $0.repo < $1.repo }, session: s, state: state(name), pid: running[name],
+                                  at: Date(timeIntervalSince1970: status[name]?.at ?? 0), prURL: facts(s, start).prURL))
+            }
         }
         let labels = labels()
         for i in out.indices { out[i].label = labels[out[i].id] }
@@ -184,7 +137,6 @@ public final class ThreadStore: @unchecked Sendable {
         try JSONEncoder().encode(all).write(to: paths.labels, options: .atomic)
     }
 
-    /// Adds a chat, in the extension's format so it shows up there too.
     public func newChat(root: String, title: String) throws -> Thread {
         let id = String(Int(Date().timeIntervalSince1970 * 1000), radix: 36)
         let at = Date().timeIntervalSince1970.rounded(.down)
@@ -192,7 +144,7 @@ public final class ThreadStore: @unchecked Sendable {
         try JSONEncoder().encode(ChatRecord(id: id, title: title, root: root, at: at))
             .write(to: paths.chats.appending(path: "\(id).json"), options: .atomic)
         return Thread(id: "chat:\(id)", kind: .chat, title: title, folder: root, root: root, worktrees: [],
-                      plannedBranch: nil, session: nil, state: .stopped, pid: nil, at: Date(timeIntervalSince1970: at))
+                      session: nil, state: .stopped, pid: nil, at: Date(timeIntervalSince1970: at))
     }
 
     // MARK: Transcripts

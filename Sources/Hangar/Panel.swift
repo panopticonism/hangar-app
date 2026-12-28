@@ -144,6 +144,13 @@ final class PanelController: NSObject, NSWindowDelegate {
             }
             return true
         }
+        if model.needsStart {
+            switch key {
+            case kVK_Escape: hide(); return true
+            case kVK_Return, kVK_ANSI_KeypadEnter: model.chooseStart(); return true
+            default: if mods != .command || !["w", "q", ","].contains(e.charactersIgnoringModifiers) { return true }
+            }
+        }
         if case .label = model.screen {
             if (panel.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return false }
             switch key {

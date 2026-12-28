@@ -10,9 +10,9 @@ Run several Claude Code sessions at once, from any app. Hangar is a search panel
 - **At a glance:** who's waiting on you, plus each one's branch, pull request, CI, issue and uncommitted files.
 - **Labels:** park what you can't finish yet, like *Waiting on someone*. It moves to the bottom until its Claude asks you something.
 - **Changes in your editor:** side by side in VS Code, VSCodium, Cursor and Windsurf, or as a diff file in others.
-- **Tickets:** every git worktree in your projects, grouped by the ticket in its branch name.
+- **Tickets:** every git worktree in your start folder, grouped by the ticket in its branch name.
 
-There's also a [Hangar extension](https://github.com/panopticonism/hangar-plugin) for VS Code, with epics and pull request reviews. Use either one, or both: they share their chats and tickets.
+Rather work in your editor? [Hangar for VS Code](https://github.com/panopticonism/hangar-plugin) is the alternative that lives in its sidebar.
 
 ## Shortcuts
 
@@ -30,7 +30,7 @@ There's also a [Hangar extension](https://github.com/panopticonism/hangar-plugin
 | ⌘P | Pin: stay open when you click elsewhere |
 | ⇧⏎ | New line in Claude's prompt |
 | ⌘+ ⌘− ⌘0 | Text size |
-| ⌘, | Settings: projects, shortcut, editor, open at login |
+| ⌘, | Settings: start folder, shortcut, editor, open at login |
 | esc | Clear the search, then hide. In a conversation it goes to Claude |
 
 ## Install
@@ -43,7 +43,7 @@ cd hangar-app
 scripts/build-app.sh --install   # ~/Applications/Hangar.app
 ```
 
-Press ⇧⌥Space and add a project: a repo, or the folder your repos are in.
+The first time, Hangar asks where to start: the folder your repos are in, or a single repo.
 
 `swift test` runs the tests.
 

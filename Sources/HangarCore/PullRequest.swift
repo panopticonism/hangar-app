@@ -59,7 +59,7 @@ public struct PullRequest: Sendable, Equatable, Identifiable {
         return URL(string: String(m.0)).map { Issue(label: m.2.uppercased(), url: $0) }
     }
 
-    /// Like the extension: only a check's latest run counts, and an approval someone has yet to give isn't running CI.
+    /// Only a check's latest run counts, and an approval someone has yet to give isn't running CI.
     static func checks(_ rollup: [[String: Any]]) -> Checks {
         func s(_ c: [String: Any], _ k: String) -> String { c[k] as? String ?? "" }
         func name(_ c: [String: Any]) -> String { s(c, "name").isEmpty ? s(c, "context") : s(c, "name") }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where Hangar keeps its state. The VS Code extension uses the same files.
+/// Where Hangar keeps its state.
 public struct Paths: Sendable {
     public let home: URL
     public init(home: URL = FileManager.default.homeDirectoryForCurrentUser) { self.home = home }
@@ -12,18 +12,14 @@ public struct Paths: Sendable {
 
     public var isReal: Bool { home.path == FileManager.default.homeDirectoryForCurrentUser.path }
 
-    public var cache: URL { home.appending(path: ".cache/hangar") }
-    public var chats: URL { cache.appending(path: "chats") }
-    public var drafts: URL { cache.appending(path: "drafts") }
-    public var reviews: URL { cache.appending(path: "reviews") }
-    public var epics: URL { cache.appending(path: "epics") }
-    public var agents: URL { cache.appending(path: "agents") }
-    public var prompts: URL { cache.appending(path: "prompts") }
-    public var status: URL { cache.appending(path: "status.json") }
-    public var labels: URL { home.appending(path: ".local/share/hangar/labels.json") }
-    public var claudeSettings: URL { home.appending(path: ".claude/settings.json") }
-    /// Made by the extension, for links only Hangar can send it.
-    public var linkKey: URL { home.appending(path: ".local/share/hangar/link-key") }
+    public var data: URL { home.appending(path: "Library/Application Support/Hangar") }
+    public var chats: URL { data.appending(path: "chats") }
+    /// What each Claude is doing, from its hooks.
+    public var status: URL { data.appending(path: "status") }
+    public var prompts: URL { data.appending(path: "prompts") }
+    public var changes: URL { data.appending(path: "changes") }
+    public var labels: URL { data.appending(path: "labels.json") }
+    public var settings: URL { data.appending(path: "settings.json") }
 
     /// Claude Code names a folder's history after its path, with everything but letters and digits as "-".
     public func transcript(session: String, folder: String) -> URL {

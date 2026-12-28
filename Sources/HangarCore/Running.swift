@@ -3,11 +3,14 @@ import Foundation
 
 /// The Claudes running for Hangar on this Mac, whichever app started them.
 public enum Running {
+    /// Set for each Claude Hangar starts, to the name of its chat or ticket.
+    public static let marker = "HANGAR_THREAD"
+
     /// Chat or ticket name → its Claude's process.
     public static func claudes() -> [String: pid_t] {
         var out: [String: pid_t] = [:]
         for pid in allPids() {
-            guard let (args, env) = argsAndEnvironment(of: pid), let name = env["HANGAR_TICKET"], !name.isEmpty,
+            guard let (args, env) = argsAndEnvironment(of: pid), let name = env[marker], !name.isEmpty,
                   // What Claude starts (shells, MCP servers) inherits the name
                   args.first.map({ ($0 as NSString).lastPathComponent }) == "claude" else { continue }
             // A Claude started by this one's shell inherits it too: the first is the oldest

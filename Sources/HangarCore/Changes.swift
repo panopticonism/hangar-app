@@ -79,7 +79,6 @@ public struct Removal: Sendable, Equatable {
     public var blocked: String?
 
     public static func plan(_ t: Thread, heads: [String: String]) -> Removal {
-        // A chat's worktrees outlive it, as tickets of their own
         guard t.kind == .ticket else { return Removal(thread: t) }
         for w in t.worktrees {
             if let why = unsaved(w, prHead: heads[w.dir]) { return Removal(thread: t, blocked: why) }
@@ -112,7 +111,7 @@ public struct Removal: Sendable, Equatable {
             }
         }
         let file = thread.id.replacingOccurrences(of: "/", with: "_") + ".json"
-        var files = [paths.agents.appending(path: file), paths.drafts.appending(path: file)]
+        var files = [paths.status.appending(path: file)]
         if thread.kind == .chat { files.append(paths.chats.appending(path: "\(thread.id.dropFirst("chat:".count)).json")) }
         for f in files where FileManager.default.fileExists(atPath: f.path) {
             do { try FileManager.default.removeItem(at: f) } catch { return error.localizedDescription }

@@ -92,7 +92,9 @@ final class AppModel {
 
     private(set) var threads: [Thread] = []
     private(set) var loaded = false
-    private(set) var roots: [String] = []
+    /// Where Hangar starts. Until there is one, the list asks for it.
+    private(set) var start: String?
+    var needsStart: Bool { loaded && start == nil && screen == .list }
     private(set) var sessions: [String: Session] = [:]
     private(set) var screen = Screen.list
     var query = "" { didSet { if query != oldValue { highlighted = 0 } } }
@@ -162,16 +164,12 @@ final class AppModel {
 
     func openRow(_ i: Int) {
         let r = results
-        if r.indices.contains(i) { open(r[i].id) } else if i == r.count, let t = newChatTitle { newChat(t) } else if r.isEmpty, roots.isEmpty { addProject() }
+        if r.indices.contains(i) { open(r[i].id) } else if i == r.count, let t = newChatTitle { newChat(t) }
     }
 
     // MARK: Refreshing
 
-    func start() {
-        if store.paths.isReal {
-            store.remembered = UserDefaults.standard.stringArray(forKey: "roots") ?? []
-            pickedProject = UserDefaults.standard.string(forKey: "project")
-        }
+    func begin() {
         refresh()
         // Often while you're looking; otherwise only the menu bar's count depends on it
         Task { [weak self] in
@@ -194,8 +192,8 @@ final class AppModel {
     }
 
     private func load() async {
-        let store = store, changed = projectsChanged
-        let (found, roots) = await Task.detached { (store.threads(running: Running.claudes()), store.roots()) }.value
+        let store = store
+        let (found, start) = await Task.detached { (store.threads(running: Running.claudes()), store.start) }.value
         // The row you're on stays under the highlight when the order changes
         let labelling = if case .label = screen { true } else { false }
         let current = !labelling && results.indices.contains(highlighted) ? results[highlighted].id : nil
@@ -206,9 +204,7 @@ final class AppModel {
             return t
         }
         if next != threads { threads = next }
-        if roots != self.roots, changed == projectsChanged {
-            setProjects(roots)
-        }
+        if start != self.start { self.start = start }
         loaded = true
         lookUp()
         if highlighted > 0, let current, let i = results.firstIndex(where: { $0.id == current }), i != highlighted { highlighted = i }
@@ -340,7 +336,7 @@ final class AppModel {
     private func openChanges(_ t: Thread) {
         guard let e = Editor.current else { problem = "No editor found. Pick one from the menu bar icon."; return }
         let bases = Dictionary(t.worktrees.compactMap { w in pullRequests[w.dir].map { (w.dir, $0.base) } }, uniquingKeysWith: { a, _ in a })
-        let folder = store.paths.cache.appending(path: "changes")
+        let folder = store.paths.changes
         let compares = e.compares
         Task {
             var none = true
@@ -478,57 +474,30 @@ final class AppModel {
         }
     }
 
-    // MARK: Projects
+    // MARK: The start folder
 
     /// Asks for a folder, and gives back the one that was picked.
     @ObservationIgnored var askForFolder: (@escaping @MainActor (URL) -> Void) -> Void = { _ in }
-    /// Goes up when you change the projects, so a refresh from before doesn't undo it.
-    @ObservationIgnored private var projectsChanged = 0
-    private var pickedProject: String?
 
-    /// Where new chats go: the one you picked, else the one used last.
-    var project: String? { pickedProject.flatMap { roots.contains($0) ? $0 : nil } ?? roots.first }
-
-    func pickProject(_ dir: String) {
-        pickedProject = dir
-        if store.paths.isReal { UserDefaults.standard.set(dir, forKey: "project") }
-    }
-
-    func addProject(then: @escaping @MainActor () -> Void = {}) {
+    func chooseStart() {
         askForFolder { [weak self] url in
             guard let self else { return }
             let dir = url.resolvingSymlinksInPath().path
             guard dir != "/", dir != FileManager.default.homeDirectoryForCurrentUser.path else {
-                problem = "That's everything you have. Pick a repo, or the folder your repos are in."
+                problem = "That's everything you have. Pick the folder your repos are in, or a single repo."
                 return
             }
-            if !roots.contains(dir) { setProjects(roots + [dir]) }
-            pickProject(dir)
-            refresh()
-            then()
+            do {
+                try store.setStart(dir)
+                start = dir
+                refresh()
+            } catch { problem = "Couldn't save that: \(error.localizedDescription)" }
         }
     }
 
-    /// Only one without chats or tickets of its own in Hangar's files, as those bring it back.
-    func canRemoveProject(_ dir: String) -> Bool { !store.roots(remembering: []).contains(dir) }
-    func removeProject(_ dir: String) {
-        setProjects(roots.filter { $0 != dir })
-        refresh()
-    }
-
-    private func setProjects(_ dirs: [String]) {
-        projectsChanged += 1
-        roots = dirs
-        store.remembered = dirs
-        if store.paths.isReal { UserDefaults.standard.set(dirs, forKey: "roots") }
-    }
-
-    /// Starts a chat in your project, sending it `message` if there is one.
+    /// Starts a chat, sending it `message` if there is one.
     func newChat(_ message: String? = nil) {
-        guard let root = project else {
-            addProject { [weak self] in self?.newChat(message) }
-            return
-        }
+        guard let root = start else { chooseStart(); return }
         do {
             let t = try store.newChat(root: root, title: message.map { String($0.prefix(60)) } ?? "New chat")
             threads.append(t)
@@ -538,7 +507,7 @@ final class AppModel {
 
     private func start(_ t: Thread, message: String? = nil) {
         do {
-            let launch = try Launch(t, paths: store.paths, editor: store.editorStatus(), firstMessage: message, program: Bundle.main.executablePath)
+            let launch = try Launch(t, paths: store.paths, firstMessage: message, program: Bundle.main.executablePath)
             let s = Session(thread: t, launch: launch, size: terminalSize(), fontSize: fontSize)
             s.onExit = { [weak self, weak s] in
                 guard let self, let s else { return }
@@ -570,29 +539,11 @@ final class AppModel {
         if screen != .list { show(.list) } else if let id = lastConversation, sessions[id] != nil { show(.conversation(id)) }
     }
 
-    /// Brings up the app that runs this Claude; the editor also switches to its chat.
+    /// Brings up the app that runs this Claude.
     func showElsewhere(_ t: Thread, app: URL?) {
         guard let app else { return }
         stepAside()
-        let editor = store.editorStatus()
-        if let editor, editor.app == app.path, let url = link("open", [("ticket", t.id)], editor) {
-            NSWorkspace.shared.open(url)
-        } else {
-            NSWorkspace.shared.openApplication(at: app, configuration: .init())
-        }
-    }
-
-    /// A link to the extension, with the key that says it comes from Hangar.
-    private func link(_ action: String, _ values: [(String, String)], _ editor: EditorStatus) -> URL? {
-        guard let scheme = editor.scheme, let ext = editor.extension, let key = try? String(contentsOf: store.paths.linkKey, encoding: .utf8) else { return nil }
-        var c = URLComponents()
-        c.scheme = scheme
-        c.host = ext
-        c.path = "/\(action)"
-        c.queryItems = (values + [("key", key.trimmingCharacters(in: .whitespacesAndNewlines))]).map { URLQueryItem(name: $0.0, value: $0.1) }
-        // The other end reads + as a space
-        c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        return c.url
+        NSWorkspace.shared.openApplication(at: app, configuration: .init())
     }
 
     func stopAll() { sessions.values.forEach { $0.stop() } }

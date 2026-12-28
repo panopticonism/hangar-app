@@ -21,11 +21,11 @@ private func sh(_ s: String) throws {
     #expect(p.terminationStatus == 0)
 }
 private func thread(_ title: String, _ state: AgentState = .stopped, at: Double = 0) -> HangarCore.Thread {
-    HangarCore.Thread(id: title, kind: .chat, title: title, folder: "/p/repo", root: "/p", worktrees: [], plannedBranch: nil,
+    HangarCore.Thread(id: title, kind: .chat, title: title, folder: "/p/repo", root: "/p", worktrees: [],
                       session: nil, state: state, pid: nil, at: Date(timeIntervalSince1970: at))
 }
 
-@Test func ticketNamesMatchTheExtension() {
+@Test func ticketNamesComeFromBranches() {
     #expect(Git.ticket(of: "bug/abc-123-foo") == "ABC-123")
     #expect(Git.ticket(of: "chore/1597-foo") == "1597")
     #expect(Git.ticket(of: "renovate/typescript-7.x") == "typescript-7.x")
@@ -49,7 +49,7 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     let root = p.home.appending(path: "my.projects").path
     try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
     try write(#"{"id":"a","title":"Old","root":"\#(root)","session":"s1","at":5}"#, p.chats.appending(path: "a.json"))
-    try write(#"{"ticket":"chat:a","state":"working","session":"never-saved","at":9}"#, p.agents.appending(path: "chat:a.json"))
+    try write(#"{"thread":"chat:a","state":"working","session":"never-saved","at":9}"#, p.status.appending(path: "chat:a.json"))
     let log = p.transcript(session: "s1", folder: root)
     #expect(log.path.contains("-my-projects/"))
     try write("{\"aiTitle\":\"First\"}\n{\"customTitle\":\"Say \\\"hi\\\"\"}\n" + String(repeating: "x", count: 3 << 20), log)
@@ -69,25 +69,25 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     #expect(t.pid == 42)
 }
 
-@Test func findsTicketsFromWorktreesAndDrafts() throws {
+@Test func findsTicketsInTheStartFolder() throws {
     let p = try tempHome()
     let root = p.home.appending(path: "projects").path
     try sh("""
-    mkdir -p '\(root)/app'; cd '\(root)/app'; git init -q; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
+    mkdir -p '\(root)/app' '\(root)/web'
+    for r in app web; do cd "\(root)/$r"; git init -q; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x; done
+    git worktree add -q -b bug/abc-1-x ../web.worktrees/one; cd ../app
     git worktree add -q -b bug/abc-1-x ../app.worktrees/one; git worktree add -q -b odd ../app.worktrees/two
-    git worktree add -q -b review/pr ../app.worktrees/three; git worktree add -q -b mine ../app.worktrees/four
     """)
-    try write(#"{"id":"c","title":"Chat","root":"\#(root)"}"#, p.chats.appending(path: "c.json"))
-    try write(#"{"ticket":"BIG","root":"\#(root)","branch":"odd","adopted":true}"#, p.drafts.appending(path: "BIG.json"))
-    try write(#"{"ticket":"LATER","root":"\#(root)","branch":"feat/later"}"#, p.drafts.appending(path: "LATER.json"))
-    try write(#"{"ticket":"chat:c","branch":"mine","adopted":true}"#, p.drafts.appending(path: "chat:c.json"))
-    try write(#"{"id":"app#1","root":"\#(root)","dir":"\#(root)/app.worktrees/three"}"#, p.reviews.appending(path: "app#1.json"))
-
-    let all = ThreadStore(paths: p).threads(running: [:])
-    #expect(all.filter { $0.kind == .ticket }.map(\.id).sorted() == ["ABC-1", "BIG", "LATER"])
-    #expect(all.first { $0.id == "BIG" }?.worktrees.map(\.branch) == ["odd"])
-    #expect(all.first { $0.id == "LATER" }?.plannedBranch == "feat/later")
-    #expect(all.first { $0.id == "chat:c" }?.worktrees.map(\.branch) == ["mine"])
+    let store = ThreadStore(paths: p)
+    #expect(store.start == nil)
+    #expect(store.threads(running: [:]).isEmpty)
+    try store.setStart(root)
+    #expect(store.start == root)
+    let all = store.threads(running: [:]).sorted { $0.id < $1.id }
+    #expect(all.map(\.id) == ["ABC-1", "odd"])
+    #expect(all.first?.worktrees.map(\.repo) == ["app", "web"])
+    try FileManager.default.removeItem(atPath: root)
+    #expect(store.start == nil)
 }
 
 @Test func newChatIsReadBack() throws {
@@ -102,11 +102,11 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     let folder = p.home.appending(path: "it's $(touch pwned)").path
     let bin = p.home.appending(path: ".local/bin/claude")
     try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-    try write("#!/bin/sh\npwd > \"$HOME/out\"\nprintf '%s\\n' \"$@\" | tail -2 >> \"$HOME/out\"\necho \"$HANGAR_TICKET|$CLAUDECODE\" >> \"$HOME/out\"\n", bin)
+    try write("#!/bin/sh\npwd > \"$HOME/out\"\nprintf '%s\\n' \"$@\" | tail -2 >> \"$HOME/out\"\necho \"$HANGAR_THREAD|$HANGAR_OTHER|$CLAUDECODE\" >> \"$HOME/out\"\n", bin)
     try sh("chmod +x '\(bin.path)'")
     var t = thread("x"); t.id = "chat:x"; t.folder = folder; t.root = folder
-    let l = try Launch(t, paths: p, editor: nil, firstMessage: "--help `me`",
-                       inherited: ["HOME": p.home.path, "PATH": "/usr/bin:/bin", "CLAUDECODE": "1", "HANGAR_TICKET": "other"])
+    let l = try Launch(t, paths: p, firstMessage: "--help `me`",
+                       inherited: ["HOME": p.home.path, "PATH": "/usr/bin:/bin", "CLAUDECODE": "1", "HANGAR_THREAD": "other", "HANGAR_OTHER": "x"])
     let proc = Process()
     proc.executableURL = URL(filePath: l.executable)
     proc.arguments = l.args.filter { $0 != "-i" }
@@ -115,7 +115,7 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     })
     try proc.run(); proc.waitUntilExit()
     let out = try String(contentsOf: p.home.appending(path: "out"), encoding: .utf8).split(separator: "\n").map(String.init)
-    #expect(out == [folder, "--", "--help `me`", "chat:x|"])
+    #expect(out == [folder, "--", "--help `me`", "chat:x||"])
 }
 
 @Test func factsCannotCloseTheirBlock() {
@@ -126,10 +126,10 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
 
 @Test func readsArgumentsAndEnvironment() {
     var buf = withUnsafeBytes(of: Int32(3)) { Array($0) }
-    buf += Array("/bin/claude\0\0\0\0claude\0\0last\0HANGAR_TICKET=chat:a\0B=c=d\0\0junk\0".utf8)
+    buf += Array("/bin/claude\0\0\0\0claude\0\0last\0HANGAR_THREAD=chat:a\0B=c=d\0\0junk\0".utf8)
     let r = Running.parse(buf)
     #expect(r?.0 == ["claude", "", "last"])
-    #expect(r?.1 == ["HANGAR_TICKET": "chat:a", "B": "c=d"])
+    #expect(r?.1 == ["HANGAR_THREAD": "chat:a", "B": "c=d"])
 }
 
 @Test func seesThisProcess() {
@@ -181,7 +181,8 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     git remote add origin '\(root)/origin.git'; git push -q origin main; git worktree add -q -b abc-1 '\(wt)'
     """)
     try write(#"{"id":"c","root":"\#(root)"}"#, p.chats.appending(path: "c.json"))
-    try write(#"{"ticket":"ABC-1","state":"ended"}"#, p.agents.appending(path: "ABC-1.json"))
+    try write(#"{"thread":"ABC-1","state":"ended"}"#, p.status.appending(path: "ABC-1.json"))
+    try ThreadStore(paths: p).setStart(root)
     func ticket() -> HangarCore.Thread? { ThreadStore(paths: p).threads(running: [:]).first { $0.id == "ABC-1" } }
     let t = try #require(ticket())
 
@@ -199,7 +200,7 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     #expect(r.blocked == nil)
     #expect(r.run(paths: p, heads: [:]) == nil)
     #expect(!FileManager.default.fileExists(atPath: wt))
-    #expect(!FileManager.default.fileExists(atPath: p.agents.appending(path: "ABC-1.json").path))
+    #expect(!FileManager.default.fileExists(atPath: p.status.appending(path: "ABC-1.json").path))
     #expect(ticket() == nil)
 }
 
@@ -212,9 +213,6 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     let t = try #require(store.threads(running: [:]).first)
     #expect(Removal.plan(t, heads: [:]).run(paths: p, heads: [:]) == nil)
     #expect(store.threads(running: [:]).isEmpty)
-    #expect(store.roots().isEmpty)
-    store.remembered = [p.home.path]
-    #expect(store.roots() == [p.home.path])
     #expect(FileManager.default.fileExists(atPath: log.path))
 }
 
@@ -256,9 +254,9 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
 
 @Test func hooksReportWhatClaudeIsDoing() throws {
     let p = try tempHome()
-    func say(_ state: String, _ input: String) { Hook.record(state, ticket: "feat/x", input: Data(input.utf8), paths: p) }
+    func say(_ state: String, _ input: String) { Hook.record(state, thread: "feat/x", input: Data(input.utf8), paths: p) }
     func now() throws -> [String] {
-        let r = try JSONDecoder().decode(AgentRecord.self, from: Data(contentsOf: p.agents.appending(path: "feat_x.json")))
+        let r = try JSONDecoder().decode(StatusRecord.self, from: Data(contentsOf: p.status.appending(path: "feat_x.json")))
         return [r.state, r.session ?? ""]
     }
     say("working", #"{"session_id":"one"}"#)
@@ -271,15 +269,5 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     say("ended", #"{"session_id":"one"}"#)
     #expect(try now() == ["idle", "two"])
 
-    #expect(Hook.settings(program: "/A pp/it's", paths: p)?.contains(#"'/A pp/it'\\''s' hook idle"#) == true)
-    try write(#"{"hooks":{"Stop":[{"hooks":[{"command":"node ~/.local/share/hangar/agent-hook.js idle"}]}]}}"#, p.claudeSettings)
-    #expect(Hook.settings(program: "/x", paths: p) == nil)
-}
-
-@Test func withoutTheExtensionClaudeGetsNoLinks() throws {
-    let p = try tempHome()
-    var t = thread("x"); t.root = p.home.path
-    #expect(!Launch.prompt(t, paths: p, editor: nil).contains("://"))
-    try write("key", p.linkKey)
-    #expect(Launch.prompt(t, paths: p, editor: nil).contains("://"))
+    #expect(Hook.settings(program: "/A pp/it's")?.contains(#"'/A pp/it'\\''s' hook idle"#) == true)
 }
