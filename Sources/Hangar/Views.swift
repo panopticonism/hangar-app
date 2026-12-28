@@ -120,6 +120,10 @@ struct FactsView: View {
             if let l = thread.label {
                 link(.label) { Label(l, systemImage: "bookmark.fill").labelStyle(Tight()).foregroundStyle(Theme.label) }
             }
+            // Without an issue to open, the ID still has to be somewhere
+            if thread.kind == .ticket, thread.title != thread.id, !model.issues(of: thread).contains(where: { [thread.id, "#\(thread.id)"].contains($0.label) }) {
+                Label(thread.id, systemImage: "tag").labelStyle(Tight())
+            }
             ForEach(model.issues(of: thread)) { i in link(.issue(i)) { Label(i.label, systemImage: "tag").labelStyle(Tight()) } }
             ForEach(model.pullRequests(of: thread).filter { !onLines.contains($0.url) }) { pullRequest($0) }
             if changes > 0, !thread.hasRepoLines { changed(changes) }
@@ -408,9 +412,9 @@ struct NameView: View {
             Rectangle().fill(Theme.rule).frame(height: 1)
             VStack(alignment: .leading, spacing: 8) {
                 let typed = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
-                Text(typed.isEmpty ? "Named automatically" : thread.kind == .ticket ? "\(thread.id) · \(typed)" : typed)
+                Text(typed.isEmpty ? "Named automatically" : typed)
                     .font(.system(size: 14)).lineLimit(1)
-                Text(thread.kind == .ticket ? "The ticket ID stays in front. Leave it empty to have it named for you." : "Leave it empty to have it named for you.")
+                Text(thread.kind == .ticket ? "\(thread.id) stays in its tag. Leave the name empty to have it named for you." : "Leave it empty to have it named for you.")
                     .font(.system(size: 12)).foregroundStyle(Theme.quiet)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

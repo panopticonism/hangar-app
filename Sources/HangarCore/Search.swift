@@ -31,10 +31,10 @@ public enum Search {
         }
         let q = words.joined(separator: " ")
         return threads.compactMap { t -> (Thread, Int)? in
-            let title = fold(t.title)
-            let all = ([title, fold(t.label ?? ""), fold(t.detail), fold((t.root as NSString).lastPathComponent)] + t.worktrees.map { fold($0.branch) } + (t.review.map { ["review", fold($0.url), "#\($0.number)", fold($0.author)] } ?? [])).joined(separator: " ")
+            let title = fold(t.title), id = t.kind == .ticket ? fold(t.id) : ""
+            let all = ([title, id, fold(t.label ?? ""), fold(t.detail), fold((t.root as NSString).lastPathComponent)] + t.worktrees.map { fold($0.branch) } + (t.review.map { ["review", fold($0.url), "#\($0.number)", fold($0.author)] } ?? [])).joined(separator: " ")
             let starts = title.split { !$0.isLetter && !$0.isNumber }
-            if title.hasPrefix(q) { return (t, 0) }
+            if title.hasPrefix(q) || id.hasPrefix(q) { return (t, 0) }
             if words.allSatisfy({ w in starts.contains { $0.hasPrefix(w) } }) { return (t, 1) }
             if words.allSatisfy({ all.contains($0) }) { return (t, 2) }
             return nil

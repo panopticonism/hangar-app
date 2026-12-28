@@ -24,7 +24,7 @@ public struct Thread: Identifiable, Sendable, Equatable {
     public var id: String
     public var kind: Kind
     public var title: String
-    /// What a ticket is called besides its ID; for the others, the title.
+    /// The title, but nil for a ticket that has only its ID.
     public var name: String?
     /// Where its Claude runs.
     public var folder: String
@@ -158,8 +158,8 @@ public final class ThreadStore: @unchecked Sendable {
         let labels = labels(), names = names()
         for i in out.indices {
             if let n = names[out[i].id] { out[i].name = n }
-            if out[i].kind == .ticket { if let n = out[i].name { out[i].title = "\(out[i].id) · \(n)" } }
-            else { out[i].title = out[i].name ?? out[i].title; out[i].name = out[i].title }
+            out[i].title = out[i].name ?? out[i].title
+            if out[i].kind != .ticket { out[i].name = out[i].title }
             out[i].label = labels[out[i].id]
             out[i].ready = out[i].pid != nil && status[out[i].id]?.state == "done"
         }

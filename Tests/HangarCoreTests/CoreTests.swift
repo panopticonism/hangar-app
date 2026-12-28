@@ -432,10 +432,11 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     try store.startTicket(try #require(TicketName("ABC-1 checkout")), typed: "ABC-1 checkout")
     let chat = try store.newChat(root: p.home.path, title: "Hello")
     func titles() -> Set<String> { Set(store.threads(running: [:]).map(\.title)) }
-    #expect(titles() == ["ABC-1 · Checkout", "Hello"])
+    #expect(titles() == ["Checkout", "Hello"])
     try store.setName("Pay faster", on: "ABC-1"); try store.setName("Mine", on: chat.id)
-    #expect(titles() == ["ABC-1 · Pay faster", "Mine"])
+    #expect(titles() == ["Pay faster", "Mine"])
     #expect(Search.results(store.threads(running: [:]), query: "faster").map(\.id) == ["ABC-1"])
+    #expect(Search.results(store.threads(running: [:]), query: "abc-1").map(\.id) == ["ABC-1"])
     try store.setName(nil, on: "ABC-1"); try store.setName(nil, on: chat.id)
-    #expect(titles() == ["ABC-1 · Checkout", "Hello"])
+    #expect(titles() == ["Checkout", "Hello"])
 }
