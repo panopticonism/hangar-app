@@ -490,3 +490,12 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     all.removeAll { $0.id != at }
     #expect(Search.next(all, after: at, passed: &passed) == nil)
 }
+
+@Test(.timeLimit(.minutes(1))) func manyCommandsAtOnceDoNotWaitForEachOther() async {
+    let n = ProcessInfo.processInfo.activeProcessorCount * 4
+    let done = await withTaskGroup(of: Bool.self) { g in
+        for _ in 0..<n { g.addTask { Shell.run("sleep", ["0.1"])?.status == 0 } }
+        return await g.reduce(0) { $0 + ($1 ? 1 : 0) }
+    }
+    #expect(done == n)
+}

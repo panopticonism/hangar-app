@@ -30,11 +30,12 @@ enum Shell {
         p.standardOutput = out
         p.standardError = err
         guard (try? p.run()) != nil else { return nil }
-        if let timeout { DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { if p.isRunning { p.terminate() } } }
+        // Queues of their own: with a command on every core, the global one has no thread left and they'd all wait forever
+        if let timeout { DispatchQueue(label: "timeout").asyncAfter(deadline: .now() + timeout) { if p.isRunning { p.terminate() } } }
         // Both at once: a full pipe nobody reads would stop the tool
         nonisolated(unsafe) var errors = Data()
         let done = DispatchGroup()
-        DispatchQueue.global().async(group: done) { errors = err.fileHandleForReading.readDataToEndOfFile() }
+        DispatchQueue(label: "errors").async(group: done) { errors = err.fileHandleForReading.readDataToEndOfFile() }
         let data = out.fileHandleForReading.readDataToEndOfFile()
         done.wait()
         p.waitUntilExit()
