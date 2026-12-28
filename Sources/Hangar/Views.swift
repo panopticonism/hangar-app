@@ -11,7 +11,7 @@ enum Theme {
     static let ink = SwiftUI.Color(nsColor: text)
     static let quiet = SwiftUI.Color.white.opacity(0.58)
     static let rule = SwiftUI.Color.white.opacity(0.09)
-    static let label = SwiftUI.Color(.sRGB, red: 0.74, green: 0.62, blue: 0.98)
+    static let label = SwiftUI.Color(.sRGB, red: 0.45, green: 0.84, blue: 0.88)
     static let raised = SwiftUI.Color(.sRGB, red: 0.13, green: 0.14, blue: 0.16)
     static let selected = SwiftUI.Color.white.opacity(0.10)
 }

@@ -1,28 +1,20 @@
 // Draws Resources/AppIcon.icns and menubar.png: swift scripts/make-icons.swift
 import AppKit
 
-/// A closed hangar with a prompt in its door, on a 24-unit square.
-func mark(_ s: CGFloat) -> NSBezierPath {
-    let p = NSBezierPath()
-    p.move(to: .init(x: 2, y: 4))
-    p.line(to: .init(x: 2, y: 11))
-    p.curve(to: .init(x: 22, y: 11), controlPoint1: .init(x: 2, y: 23.4), controlPoint2: .init(x: 22, y: 23.4))
-    p.line(to: .init(x: 22, y: 4))
-    p.curve(to: .init(x: 20.5, y: 2.5), controlPoint1: .init(x: 22, y: 3.2), controlPoint2: .init(x: 21.3, y: 2.5))
-    p.line(to: .init(x: 3.5, y: 2.5))
-    p.curve(to: .init(x: 2, y: 4), controlPoint1: .init(x: 2.7, y: 2.5), controlPoint2: .init(x: 2, y: 3.2))
-    p.close()
-    p.transform(using: AffineTransform(scale: s / 24))
-    return p
-}
-func prompt(_ s: CGFloat) -> NSBezierPath {
-    let p = NSBezierPath()
-    p.move(to: .init(x: 7, y: 13.6)); p.line(to: .init(x: 10.8, y: 10)); p.line(to: .init(x: 7, y: 6.4))
-    p.move(to: .init(x: 13, y: 6.4)); p.line(to: .init(x: 17, y: 6.4))
-    p.lineWidth = 2.2; p.lineCapStyle = .round; p.lineJoinStyle = .round
-    p.transform(using: AffineTransform(scale: s / 24))
-    p.lineWidth = 2.2 * s / 24
-    return p
+/// Looking into a hangar: arches inside each other, on a 24-unit square.
+func mark(_ size: CGFloat, ink: String, light: String) -> NSImage {
+    // Small, the gap in the innermost arch would only blur
+    let inner = size < 40 ? "<path d='M9.9 21.5v-7.6a2.1 2.1 0 0 1 4.2 0v7.6z' fill='\(light)'/>"
+        : "<path d='M10.5 20.5v-7a1.5 1.5 0 0 1 3 0v7' stroke='\(light)'/>"
+    // And at 16 pixels there's only room for two
+    let middle = size < 12 ? "" : "<path d='M6.5 20.5v-7.6a5.5 5.5 0 0 1 11 0v7.6' stroke='\(ink)' opacity='.75'/>"
+    let svg = """
+    <svg xmlns='http://www.w3.org/2000/svg' width='\(size)' height='\(size)' viewBox='0 0 24 24'>
+    <g fill='none' stroke-width='2' stroke-linecap='round'>
+    <path d='M2.5 20.5V12.5a9.5 9.5 0 0 1 19 0v8' stroke='\(ink)'/>
+    \(middle)\(inner)</g></svg>
+    """
+    return NSImage(data: Data(svg.utf8))!
 }
 func png(_ px: Int, _ draw: (CGFloat) -> Void) -> Data {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8, samplesPerPixel: 4,
@@ -33,21 +25,18 @@ func png(_ px: Int, _ draw: (CGFloat) -> Void) -> Data {
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!
 }
-func glyph(_ s: CGFloat, _ color: NSColor) {
-    color.set()
-    mark(s).fill()
-    NSGraphicsContext.current!.compositingOperation = .destinationOut
-    prompt(s).stroke()
-    NSGraphicsContext.current!.compositingOperation = .sourceOver
-}
 func appIcon(_ s: CGFloat) {
     // Apple's margin around the tile
     let box = NSRect(x: 0, y: 0, width: s, height: s).insetBy(dx: s * 0.098, dy: s * 0.098)
-    NSGradient(starting: NSColor(srgbRed: 0.62, green: 0.47, blue: 0.98, alpha: 1), ending: NSColor(srgbRed: 0.33, green: 0.2, blue: 0.72, alpha: 1))!
-        .draw(in: NSBezierPath(roundedRect: box, xRadius: box.width * 0.225, yRadius: box.width * 0.225), angle: -90)
+    let tile = NSBezierPath(roundedRect: box, xRadius: box.width * 0.225, yRadius: box.width * 0.225)
+    NSGradient(starting: NSColor(srgbRed: 0.09, green: 0.25, blue: 0.28, alpha: 1), ending: NSColor(srgbRed: 0.04, green: 0.11, blue: 0.13, alpha: 1))!
+        .draw(in: tile, angle: -90)
+    // Keeps its edge on a dark background
+    NSColor.white.withAlphaComponent(0.12).setStroke()
+    tile.lineWidth = max(s / 256, 0.5)
+    tile.stroke()
     let g = box.width * 0.62
-    let image = NSImage(size: .init(width: g, height: g), flipped: false) { _ in glyph(g, .white); return true }
-    image.draw(in: NSRect(x: s / 2 - g / 2, y: s / 2 - g / 2, width: g, height: g))
+    mark(g, ink: "#FFFFFF", light: "#5EEAD4").draw(in: NSRect(x: s / 2 - g / 2, y: s / 2 - g / 2, width: g, height: g))
 }
 
 let set = FileManager.default.temporaryDirectory.appending(path: "Hangar.iconset")
@@ -59,4 +48,4 @@ for n in [16, 32, 128, 256, 512] {
 }
 let tool = try Process.run(URL(filePath: "/usr/bin/iconutil"), arguments: ["-c", "icns", set.path, "-o", "Resources/AppIcon.icns"])
 tool.waitUntilExit()
-try png(36) { glyph($0, .black) }.write(to: URL(filePath: "Resources/menubar.png"))
+try png(36) { mark($0, ink: "#000", light: "#000").draw(in: NSRect(x: 0, y: 0, width: $0, height: $0)) }.write(to: URL(filePath: "Resources/menubar.png"))
