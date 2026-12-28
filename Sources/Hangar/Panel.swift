@@ -44,6 +44,8 @@ final class PanelController: NSObject, NSWindowDelegate {
         model.stepAside = { [weak self] in self?.stepAside() }
         model.comeBack = { [weak self] in self?.show() }
         model.isWatched = { [weak self] in self.map { $0.panel.isKeyWindow && $0.panel.occlusionState.contains(.visible) } ?? false }
+        model.focus = { [weak self] in _ = self?.panel.makeFirstResponder($0) }
+        model.hasFocus = { [weak self] in self?.panel.firstResponder === $0 }
         model.onScreen = { [weak self] in self?.place() }
         model.terminalSize = { [weak self] in
             guard let self else { return Self.listSize }
@@ -196,6 +198,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             switch e.charactersIgnoringModifiers {
             case "k": model.toggleSearch(); return true
             case "j": model.jump(); return true
+            case "s": model.toggleShell(); return true
             case "n": model.newChat(); return true
             case "p": togglePin(); return true
             case "w": hide(); return true
@@ -210,6 +213,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
         if mods == [.command, .shift], model.screen == .list, key == kVK_Delete { model.askToCleanUp(); return true }
         if mods == [.command, .shift], !labelling, e.charactersIgnoringModifiers?.lowercased() == "n" { model.nameTicket(); return true }
+        if mods == [.command, .shift], inConversation, e.charactersIgnoringModifiers?.lowercased() == "s" { model.nextShell(); return true }
         if mods == [.command, .shift], let c = e.charactersIgnoringModifiers?.uppercased(), ["G", "T"].contains(c) {
             _ = model.act(shortcut: "⇧⌘\(c)")
             return true
@@ -237,6 +241,8 @@ final class PanelController: NSObject, NSWindowDelegate {
             }
         case .conversation(let id):
             guard let s = model.sessions[id] else { return false }
+            // The rest is about Claude
+            if let shell = model.shell, panel.firstResponder === shell.terminal { return false }
             if !s.running {
                 if key == kVK_Return { model.open(id); return true }
                 return false

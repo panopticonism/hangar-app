@@ -72,6 +72,16 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.activate()
             guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
         }
+        let shells = model.busyShells
+        if busy.isEmpty, !shells.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = "A command is still running in a terminal. Quit anyway?"
+            alert.informativeText = shells.map(\.title).joined(separator: "\n") + "\n\nQuitting stops it."
+            alert.addButton(withTitle: "Quit")
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate()
+            guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        }
         model.stopAll()
         return .terminateNow
     }

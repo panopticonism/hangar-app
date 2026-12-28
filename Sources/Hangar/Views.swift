@@ -274,6 +274,7 @@ struct ActionButtons: View {
 
     var body: some View {
         HStack(spacing: 2) {
+            if !inList { IconButton(icon: "terminal", key: "⌘S", help: "Terminal", prominent: prominent, danger: false) { model.toggleShell() } }
             ForEach(model.actions(for: thread).filter(\.hasButton)) { a in
                 IconButton(icon: a == .label && thread.label != nil ? "bookmark.fill" : a.icon, key: "⌘\(a.key)", help: a.title,
                            prominent: prominent, danger: a == .delete) { model.act(a, on: thread) }
@@ -385,10 +386,10 @@ struct ConfirmView: View {
         if let r = t.review {
             let lost = removal.losing
             let list = lost.prefix(6).map { "• \($0)" }.joined(separator: "\n") + (lost.count > 6 ? "\nand \(lost.count - 6) more" : "")
-            return "This deletes its worktree and the local branch \(r.branch). The pull request itself isn't touched."
+            return (model.busyShells.contains { $0.id == t.id } ? "The command in its terminal stops. " : "") + "This deletes its worktree and the local branch \(r.branch). The pull request itself isn't touched."
                 + (lost.isEmpty ? "" : "\n\nLost with the worktree:\n\(list)")
         }
-        let running = model.sessions[t.id]?.running == true ? "Its Claude stops. " : ""
+        let running = (model.sessions[t.id]?.running == true ? "Its Claude stops. " : "") + (model.busyShells.contains { $0.id == t.id } ? "So does the command in its terminal. " : "")
         let kept = "The conversation stays in Claude Code's history (claude --resume)."
         guard !t.worktrees.isEmpty else { return "\(running)It goes from Hangar. \(kept)" }
         let list = t.worktrees.map { "• \($0.repo): \($0.branch)" }.joined(separator: "\n")
@@ -765,7 +766,7 @@ struct ConversationView: View {
                     .frame(height: t.repoLinesHeight, alignment: .top)
             }
             Rectangle().fill(Theme.rule).frame(height: 1)
-            TerminalHost(terminal: session.terminal)
+            TerminalHost(terminal: session.terminal).frame(minHeight: 120)
             if !session.running {
                 HStack {
                     Text("Claude stopped\(session.exitCode.map { " (code \($0))" } ?? "").")
@@ -776,7 +777,58 @@ struct ConversationView: View {
                 .padding(.horizontal, 16)
                 .frame(height: 34)
             }
+            if let shell = model.shell, let t { ShellPane(model: model, thread: t, shell: shell).layoutPriority(1) }
         }
+    }
+}
+
+/// A shell under the conversation. Its bar drags to make it higher or lower.
+struct ShellPane: View {
+    let model: AppModel
+    let thread: Thread
+    let shell: Session
+    @AppStorage("shellHeight") private var height = 240.0
+    @State private var from: Double?
+
+    var body: some View {
+        let folders = model.shellFolders(of: thread)
+        VStack(spacing: 0) {
+            Rectangle().fill(Theme.rule).frame(height: 1)
+            HStack(spacing: 4) {
+                Image(systemName: "terminal").font(.system(size: 11)).foregroundStyle(Theme.quiet).padding(.trailing, 4)
+                ForEach(folders, id: \.dir) { f in
+                    Button { model.showShell(f.dir, of: thread.id) } label: {
+                        Text(f.name).font(.system(size: 12, weight: f.dir == shell.folder ? .semibold : .regular))
+                            .foregroundStyle(f.dir == shell.folder ? Theme.ink : Theme.quiet)
+                            .padding(.horizontal, 7).frame(height: 20)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(f.dir == shell.folder && folders.count > 1 ? Theme.selected : .clear))
+                            .contentShape(Rectangle())
+                    }
+                    .help(f.dir)
+                }
+                Spacer()
+                HStack(spacing: 16) {
+                    if folders.count > 1 { Hint(key: "⇧⌘S", what: "Next repo") }
+                    Button { model.focus(shell.terminal); model.toggleShell() } label: { Hint(key: "⌘S", what: "Hide").contentShape(Rectangle()) }
+                }
+                .font(.system(size: 12))
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 16)
+            .frame(height: 30)
+            .background(SwiftUI.Color.white.opacity(0.04))
+            .contentShape(Rectangle())
+            .onHover { if $0 { NSCursor.resizeUpDown.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                .onChanged { d in
+                    let start = from ?? height
+                    from = start
+                    height = min(max(start - d.translation.height, 90), 700)
+                }
+                .onEnded { _ in from = nil })
+            TerminalHost(terminal: shell.terminal, takesKeys: { model.shellTakesKeys })
+        }
+        .frame(minHeight: 100, idealHeight: height, maxHeight: height)
     }
 }
 
@@ -784,8 +836,11 @@ struct ConversationView: View {
 struct TerminalHost: NSViewRepresentable {
     static let inset: CGFloat = 10
     let terminal: LocalProcessTerminalView
+    /// Whether it gets the keyboard when it comes up.
+    var takesKeys: () -> Bool = { true }
 
     final class Container: NSView {
+        var takesKeys: () -> Bool = { true }
         var terminal: LocalProcessTerminalView? {
             didSet {
                 guard terminal !== oldValue else { return }
@@ -806,14 +861,14 @@ struct TerminalHost: NSViewRepresentable {
         override func viewDidMoveToWindow() { focus() }
         private func focus() {
             DispatchQueue.main.async { [weak self] in
-                guard let t = self?.terminal, let w = t.window else { return }
+                guard let self, self.takesKeys(), let t = self.terminal, let w = t.window else { return }
                 w.makeFirstResponder(t)
             }
         }
     }
 
     func makeNSView(context _: Context) -> Container { Container() }
-    func updateNSView(_ v: Container, context _: Context) { v.terminal = terminal }
+    func updateNSView(_ v: Container, context _: Context) { v.takesKeys = takesKeys; v.terminal = terminal }
 }
 
 struct ElsewhereView: View {

@@ -499,3 +499,10 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     }
     #expect(done == n)
 }
+
+@Test func aShellIsYourOwn() {
+    let l = Launch.shell(in: "/p", inherited: ["SHELL": "/bin/bash", "HANGAR_THREAD": "chat:x", "CLAUDECODE": "1", "EDITOR": "vi"])
+    #expect(l.executable == "/bin/bash" && l.args == ["-l"] && l.folder == "/p")
+    #expect(l.environment.contains("EDITOR=vi") && !l.environment.contains { $0.hasPrefix("HANGAR") || $0.hasPrefix("CLAUDE") })
+    #expect(Launch.shell(in: "/p", inherited: ["SHELL": "/no/such"]).executable == "/bin/zsh")
+}

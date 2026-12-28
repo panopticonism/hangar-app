@@ -7,6 +7,12 @@ public struct Repo: Sendable, Equatable {
     public var dir: String
     /// False for a project folder without git.
     public var hasGit = true
+
+    public init(name: String, dir: String, hasGit: Bool = true) {
+        self.name = name
+        self.dir = dir
+        self.hasGit = hasGit
+    }
 }
 
 public struct Worktree: Sendable, Equatable {

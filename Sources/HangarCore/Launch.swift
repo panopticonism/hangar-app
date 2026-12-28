@@ -34,6 +34,21 @@ public struct Launch: Sendable {
         environment = Self.environment(from: inherited, name: t.id).map { "\($0.key)=\($0.value)" }
     }
 
+    /// An ordinary shell in a folder. It doesn't carry the chat's name: a Claude you start in it is your own.
+    public static func shell(in folder: String, inherited: [String: String] = ProcessInfo.processInfo.environment) -> Launch {
+        var env = environment(from: inherited, name: "")
+        env[Running.marker] = nil
+        return Launch(executable: inherited["SHELL"].flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil } ?? "/bin/zsh",
+                      args: ["-l"], environment: env.map { "\($0.key)=\($0.value)" }, folder: folder)
+    }
+
+    private init(executable: String, args: [String], environment: [String], folder: String) {
+        self.executable = executable
+        self.args = args
+        self.environment = environment
+        self.folder = folder
+    }
+
     /// A Claude that inherits another session's identity thinks it's that session's child and doesn't
     /// save its transcript, so those variables are left out.
     static func environment(from env: [String: String], name: String) -> [String: String] {

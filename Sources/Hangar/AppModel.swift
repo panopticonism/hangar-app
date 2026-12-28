@@ -42,7 +42,7 @@ enum Action: Identifiable, Equatable {
     }
 }
 
-/// One Claude running in this app, and its terminal.
+/// One Claude running in this app, or a shell next to it, and its terminal.
 @MainActor
 @Observable
 final class Session: NSObject, @preconcurrency LocalProcessTerminalViewDelegate {
@@ -53,9 +53,9 @@ final class Session: NSObject, @preconcurrency LocalProcessTerminalViewDelegate 
     private(set) var exitCode: Int32?
     @ObservationIgnored var onExit: () -> Void = {}
 
-    init(thread: Thread, launch: Launch, size: NSSize, fontSize: CGFloat) {
-        id = thread.id
-        folder = thread.folder
+    init(id: String, launch: Launch, size: NSSize, fontSize: CGFloat) {
+        self.id = id
+        folder = launch.folder
         terminal = LocalProcessTerminalView(frame: NSRect(origin: .zero, size: size))
         super.init()
         terminal.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
@@ -67,6 +67,20 @@ final class Session: NSObject, @preconcurrency LocalProcessTerminalViewDelegate 
     }
 
     func stop() { if running { terminal.terminate() } }
+
+    /// What closing a terminal window does. Shells ignore the signal that stops Claude.
+    func hangUp() {
+        guard running, let p = terminal.process, p.shellPid > 0 else { return }
+        if isBusy { killpg(tcgetpgrp(p.childfd), SIGHUP) }
+        kill(p.shellPid, SIGHUP)
+    }
+
+    /// Whether a command is running in the shell.
+    var isBusy: Bool {
+        guard running, let p = terminal.process, p.shellPid > 0, p.childfd >= 0 else { return false }
+        let front = tcgetpgrp(p.childfd)
+        return front > 0 && front != p.shellPid
+    }
 
     private func ended(_ code: Int32?) {
         guard running else { return }
@@ -118,6 +132,15 @@ final class AppModel {
     private(set) var start: String?
     var needsStart: Bool { loaded && start == nil && screen == .list }
     private(set) var sessions: [String: Session] = [:]
+    /// The shells by chat or ticket, then by folder.
+    private(set) var shells: [String: [String: Session]] = [:]
+    /// Which folder's shell shows under a conversation, if any.
+    private(set) var shellShown: [String: String] = [:]
+    @ObservationIgnored private var lastShell: [String: String] = [:]
+    /// Set while a shell that comes up should get the keyboard.
+    @ObservationIgnored var shellTakesKeys = false
+    @ObservationIgnored var focus: (NSView) -> Void = { _ in }
+    @ObservationIgnored var hasFocus: (NSView) -> Bool = { _ in false }
     private(set) var screen = Screen.list
     var query = "" { didSet { if query != oldValue, !isNamingTicket { highlighted = 0 } } }
     var highlighted = 0
@@ -179,7 +202,7 @@ final class AppModel {
         set {
             let v = min(max(newValue, 9), 24)
             UserDefaults.standard.set(v, forKey: "fontSize")
-            for s in sessions.values { s.terminal.font = .monospacedSystemFont(ofSize: v, weight: .regular) }
+            for s in Array(sessions.values) + shells.values.flatMap(\.values) { s.terminal.font = .monospacedSystemFont(ofSize: v, weight: .regular) }
         }
     }
 
@@ -584,6 +607,8 @@ final class AppModel {
                     try store.move(chat: t, to: ticket.name)
                 } catch { problem = "Couldn't move the conversation, so it's still a chat. \(ticket.name) is made."; return }
                 sessions[chat] = nil
+                shells[ticket.name] = shells.removeValue(forKey: chat)
+                shellShown[ticket.name] = shellShown.removeValue(forKey: chat)
                 if lastConversation == chat { lastConversation = nil }
             }
             await load()
@@ -668,10 +693,12 @@ final class AppModel {
                 }
             }
             let elsewhere = done.filter { $0.pid != nil && sessions[$0.id]?.running != true }
-            let safe = done.filter { t in isFinished(t) && !elsewhere.contains { $0.id == t.id } }
+            let running = busyShells.filter { t in done.contains { $0.id == t.id } && !elsewhere.contains { $0.id == t.id } }
+            let safe = done.filter { t in isFinished(t) && !(elsewhere + running).contains { $0.id == t.id } }
             let heads = safe.reduce(into: [String: String]()) { $0.merge(self.heads(of: $1)) { a, _ in a } }
             var plan = await Task.detached { Cleanup.plan(safe, heads: heads) }.value
             plan.kept += elsewhere.map { .init(title: $0.title, why: "Its Claude is running in another app.") }
+            plan.kept += running.map { .init(title: $0.title, why: "A command is running in its terminal.") }
             guard screen == .list, visible, confirming == nil else { return }
             deleteSelected = true
             confirming = .all(plan)
@@ -713,6 +740,7 @@ final class AppModel {
             return "Its Claude is running in another app, so nothing was deleted."
         }
         sessions[id] = nil
+        closeShells(of: id)
         if lastConversation == id { lastConversation = nil }
         if current?.id == id, screen != .list { show(.list) }
         if let failed = await Task.detached(operation: { r.run(paths: paths, heads: heads) }).value { return failed }
@@ -773,7 +801,7 @@ final class AppModel {
     private func start(_ t: Thread, message: String? = nil, showing: Bool = true) {
         do {
             let launch = try Launch(t, paths: store.paths, firstMessage: message, program: Bundle.main.executablePath)
-            let s = Session(thread: t, launch: launch, size: terminalSize(), fontSize: fontSize)
+            let s = Session(id: t.id, launch: launch, size: terminalSize(), fontSize: fontSize)
             s.onExit = { [weak self, weak s] in
                 guard let self, let s else { return }
                 // After /exit there's nothing left to see; after a failure, what it said stays up
@@ -793,6 +821,7 @@ final class AppModel {
         problem = nil
         confirming = nil
         if case .conversation(let id) = next { lastConversation = id }
+        shellTakesKeys = false
         if next == .list || screen == .list { query = ""; highlighted = 0 }
         screen = next
         onScreen()
@@ -824,5 +853,75 @@ final class AppModel {
         NSWorkspace.shared.openApplication(at: app, configuration: .init())
     }
 
-    func stopAll() { sessions.values.forEach { $0.stop() } }
+    func stopAll() {
+        sessions.values.forEach { $0.stop() }
+        shells.keys.forEach(closeShells)
+    }
+
+    // MARK: Shells
+
+    /// Where a shell can be: its worktrees, or the repo or folder it works in. One that's open stays, wherever it is.
+    func shellFolders(of t: Thread) -> [Repo] {
+        let places = t.places.isEmpty ? [t.checkout ?? Repo(name: (t.folder as NSString).lastPathComponent, dir: t.folder)] : t.places
+        let open = (shells[t.id] ?? [:]).keys.filter { d in !places.contains { $0.dir == d } }.sorted()
+        return places + open.map { Repo(name: ($0 as NSString).lastPathComponent, dir: $0) }
+    }
+
+    var shell: Session? {
+        guard case .conversation(let id) = screen, let dir = shellShown[id] else { return nil }
+        return shells[id]?[dir]
+    }
+
+    /// ⌘S: opens the shell and goes to it, and from there hides it again. What runs in it goes on.
+    func toggleShell() {
+        guard case .conversation(let id) = screen, let t = thread(id) else { return }
+        if let shell {
+            if hasFocus(shell.terminal) { hideShell(id) } else { focus(shell.terminal) }
+            return
+        }
+        let all = shellFolders(of: t).map(\.dir)
+        if let dir = lastShell[id].flatMap({ all.contains($0) ? $0 : nil }) ?? all.first { showShell(dir, of: id) }
+    }
+
+    /// ⇧⌘S: the next repo's.
+    func nextShell() {
+        guard case .conversation(let id) = screen, let t = thread(id) else { return }
+        let all = shellFolders(of: t).map(\.dir)
+        guard let now = shellShown[id], let i = all.firstIndex(of: now) else { toggleShell(); return }
+        showShell(all[(i + 1) % all.count], of: id)
+    }
+
+    func showShell(_ dir: String, of id: String) {
+        if shells[id]?[dir] == nil {
+            guard FileManager.default.fileExists(atPath: dir) else { problem = "\(dir) is gone."; return }
+            let size = terminalSize()
+            let s = Session(id: id, launch: .shell(in: dir), size: NSSize(width: size.width, height: size.height * 0.4), fontSize: fontSize)
+            s.onExit = { [weak self, weak s] in
+                guard let self, let s, let (id, _) = self.shells.first(where: { $0.value[dir] === s }) else { return }
+                self.shells[id]?[dir] = nil
+                if self.shellShown[id] == dir { self.hideShell(id) }
+            }
+            shells[id, default: [:]][dir] = s
+        }
+        shellTakesKeys = true
+        lastShell[id] = dir
+        shellShown[id] = dir
+        if let t = shells[id]?[dir]?.terminal, t.window != nil { focus(t) }
+    }
+
+    private func hideShell(_ id: String) {
+        shellShown[id] = nil
+        shellTakesKeys = false
+        if screen == .conversation(id), let s = sessions[id] { focus(s.terminal) }
+    }
+
+    private func closeShells(of id: String) {
+        let all = shells.removeValue(forKey: id) ?? [:]
+        shellShown[id] = nil
+        lastShell[id] = nil
+        all.values.forEach { $0.hangUp() }
+    }
+
+    /// The chats and tickets with a command still running in a shell.
+    var busyShells: [Thread] { threads.filter { shells[$0.id]?.values.contains(where: \.isBusy) == true } }
 }

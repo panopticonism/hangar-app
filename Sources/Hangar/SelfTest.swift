@@ -9,6 +9,7 @@ enum SelfTest {
 
     static func run(panel: NSWindow, model: AppModel, statusItem: NSStatusItem) {
         guard let script = ProcessInfo.processInfo.environment["HANGAR_SCRIPT"] else { return }
+        setvbuf(stdout, nil, _IOLBF, 0)
         Task {
             for step in script.split(separator: "|") {
                 let parts = step.split(separator: ":", maxSplits: 1).map(String.init)
