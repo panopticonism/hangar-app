@@ -19,15 +19,16 @@ public enum Search {
     }
 
     /// With no query: Claudes waiting on you, then ones that are done, then working, then the rest, then labelled ones by label,
-    /// then finished ones, newest first in each.
+    /// then finished ones. Newest first in each, but the longest wait first in the ones that need you.
     /// With one: titles starting with it, then every word starting a word, then every word anywhere.
     public static func results(_ threads: [Thread], query: String) -> [Thread] {
         let words = fold(query).split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else {
             func label(_ t: Thread) -> String { group(t) == .labelled ? t.label ?? "" : "" }
-            return threads.sorted {
-                (group($0).rawValue, label($0), -$0.at.timeIntervalSince1970, $0.id) < (group($1).rawValue, label($1), -$1.at.timeIntervalSince1970, $1.id)
+            func order(_ t: Thread) -> Double {
+                [.waiting, .ready].contains(group(t)) ? (t.since ?? t.at).timeIntervalSince1970 : -t.at.timeIntervalSince1970
             }
+            return threads.sorted { (group($0).rawValue, label($0), order($0), $0.id) < (group($1).rawValue, label($1), order($1), $1.id) }
         }
         let q = words.joined(separator: " ")
         return threads.compactMap { t -> (Thread, Int)? in
@@ -45,9 +46,7 @@ public enum Search {
 
     /// The ones that need you besides the one you're on: questions and approvals, then finished ones, longest wait first.
     public static func needingYou(_ threads: [Thread], besides current: String?) -> [Thread] {
-        func since(_ t: Thread) -> Date { t.since ?? t.at }
-        return threads.filter { $0.id != current && [.waiting, .ready].contains(group($0)) }
-            .sorted { (group($0).rawValue, since($0), $0.id) < (group($1).rawValue, since($1), $1.id) }
+        results(threads.filter { $0.id != current && [.waiting, .ready].contains(group($0)) }, query: "")
     }
 
     /// The next of those. `passed` has the ones you've been to, by when they began to wait: you get to all before any comes again.

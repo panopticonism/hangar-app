@@ -477,6 +477,7 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
         return t
     }
     var all = [one("done", .idle, since: 1, ready: true), one("late", .needsInput, since: 9), one("long", .needsInput, since: 2), one("busy", .working, since: 1), one("done2", .idle, since: 5, ready: true)]
+    #expect(Search.results(all, query: "").map(\.id) == ["long", "late", "done", "done2", "busy"])
     var passed: [String: Date] = [:], at: String?
     func next() -> String? {
         at = Search.next(all, after: at, passed: &passed)?.id

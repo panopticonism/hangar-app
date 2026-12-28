@@ -656,7 +656,6 @@ struct ListView: View {
             HStack(spacing: 16) {
                 Hint(key: "⏎", what: "Open")
                 Hint(key: "↑↓", what: "Move"); Hint(key: "esc", what: model.query.isEmpty ? "Hide" : "Clear")
-                NextButton(model: model)
                 Spacer()
                 Hint(key: model.newChatTitle == nil ? "⌘N" : "⌘⏎", what: "New chat"); Hint(key: "⇧⌘N", what: "New ticket"); Hint(key: "⌘P", what: model.pinned ? "Unpin" : "Pin")
                 Hint(key: "⌘,", what: "Settings")
