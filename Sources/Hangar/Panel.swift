@@ -195,6 +195,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             if let c = e.charactersIgnoringModifiers?.uppercased(), ["B", "D", "G", "T", "O", "R", "L"].contains(c) { _ = model.act(shortcut: "⌘\(c)"); return true }
             switch e.charactersIgnoringModifiers {
             case "k": model.toggleSearch(); return true
+            case "j": model.jump(); return true
             case "n": model.newChat(); return true
             case "p": togglePin(); return true
             case "w": hide(); return true

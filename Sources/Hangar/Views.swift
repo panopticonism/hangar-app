@@ -420,6 +420,22 @@ struct Hint: View {
     var body: some View { HStack(spacing: 5) { Text(key).fontWeight(.medium); Text(what).foregroundStyle(Theme.quiet) }.fixedSize() }
 }
 
+/// How many need you, and the way to the next.
+struct NextButton: View {
+    let model: AppModel
+    var body: some View {
+        let all = model.needingYou
+        if let first = all.first {
+            Button { model.jump() } label: {
+                HStack(spacing: 5) { Text("⌘J").fontWeight(.medium); Text("Next").foregroundStyle(Theme.quiet); Text("\(all.count)").fontWeight(.semibold).foregroundStyle(first.color) }
+                    .font(.system(size: 12)).fixedSize().contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Go to the next one that needs you")
+        }
+    }
+}
+
 struct LabelView: View {
     @Bindable var model: AppModel
     let thread: Thread
@@ -640,6 +656,7 @@ struct ListView: View {
             HStack(spacing: 16) {
                 Hint(key: "⏎", what: "Open")
                 Hint(key: "↑↓", what: "Move"); Hint(key: "esc", what: model.query.isEmpty ? "Hide" : "Clear")
+                NextButton(model: model)
                 Spacer()
                 Hint(key: model.newChatTitle == nil ? "⌘N" : "⌘⏎", what: "New chat"); Hint(key: "⇧⌘N", what: "New ticket"); Hint(key: "⌘P", what: model.pinned ? "Unpin" : "Pin")
                 Hint(key: "⌘,", what: "Settings")
@@ -716,6 +733,7 @@ struct ConversationView: View {
                 }
                 Spacer()
                 if let t { ActionButtons(model: model, thread: t, prominent: true) }
+                NextButton(model: model)
                 Button { model.toggleSearch() } label: {
                     HStack(spacing: 5) { Text("⌘K").fontWeight(.medium); Text("Search").foregroundStyle(Theme.quiet) }.font(.system(size: 12))
                 }

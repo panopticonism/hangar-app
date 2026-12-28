@@ -27,6 +27,7 @@ Rather work in your editor? [Hangar for VS Code](https://github.com/panopticonis
 | ⌘⏎ | Start a chat with what you typed |
 | ⌘N, ⇧⌘N | New empty chat, new ticket |
 | ⌘B | Move a chat to a new branch |
+| ⌘J | Go to the next one that needs you |
 | ⌘K | From a conversation to the search, and back |
 | ⌘D, ⌘O | Open its changes, or its folder, in your editor |
 | ⌘G, ⌘T | Open its pull request, or its Linear or GitHub issue (with ⇧, the second one) |

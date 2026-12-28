@@ -469,3 +469,23 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     try write(line("[Request interrupted by user for tool use]", at: .now.addingTimeInterval(1)) + #"{"type":"cost-state"}"# + "\n", file)
     #expect(store.threads(running: [made.id: 1]).first?.state == .idle)
 }
+
+@Test func goesThroughEverythingThatNeedsYou() {
+    func one(_ id: String, _ state: AgentState, since: Double, ready: Bool = false) -> HangarCore.Thread {
+        var t = thread(id, state, at: 100 - since)
+        t.since = Date(timeIntervalSince1970: since); t.ready = ready
+        return t
+    }
+    var all = [one("done", .idle, since: 1, ready: true), one("late", .needsInput, since: 9), one("long", .needsInput, since: 2), one("busy", .working, since: 1), one("done2", .idle, since: 5, ready: true)]
+    var passed: [String: Date] = [:], at: String?
+    func next() -> String? {
+        at = Search.next(all, after: at, passed: &passed)?.id
+        // Looking at a finished one is all it needs
+        if let i = all.firstIndex(where: { $0.id == at }) { all[i].ready = false }
+        return at
+    }
+    // Skipped ones only come back after the rest
+    #expect((0..<6).map { _ in next() } == ["long", "late", "done", "done2", "long", "late"])
+    all.removeAll { $0.id != at }
+    #expect(Search.next(all, after: at, passed: &passed) == nil)
+}

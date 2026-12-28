@@ -43,5 +43,21 @@ public enum Search {
         .map(\.0)
     }
 
+    /// The ones that need you besides the one you're on: questions and approvals, then finished ones, longest wait first.
+    public static func needingYou(_ threads: [Thread], besides current: String?) -> [Thread] {
+        func since(_ t: Thread) -> Date { t.since ?? t.at }
+        return threads.filter { $0.id != current && [.waiting, .ready].contains(group($0)) }
+            .sorted { (group($0).rawValue, since($0), $0.id) < (group($1).rawValue, since($1), $1.id) }
+    }
+
+    /// The next of those. `passed` has the ones you've been to, by when they began to wait: you get to all before any comes again.
+    public static func next(_ threads: [Thread], after current: String?, passed: inout [String: Date]) -> Thread? {
+        let all = needingYou(threads, besides: current)
+        if let t = threads.first(where: { $0.id == current }) { passed[t.id] = t.since ?? t.at }
+        let fresh = all.first { passed[$0.id] != $0.since ?? $0.at }
+        if fresh == nil { passed = [:] }
+        return fresh ?? all.first
+    }
+
     static func fold(_ s: String) -> String { s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
 }

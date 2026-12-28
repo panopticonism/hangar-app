@@ -130,6 +130,7 @@ final class AppModel {
             clearing = Task { try? await Task.sleep(for: .seconds(10)); if !Task.isCancelled { problem = nil } }
         }
     }
+    @ObservationIgnored private var passed: [String: Date] = [:]
     /// What you're being asked to delete, and whether Delete (rather than Cancel) is selected.
     var confirming: Confirming?
     enum Confirming: Equatable {
@@ -796,6 +797,19 @@ final class AppModel {
         screen = next
         onScreen()
         refresh()
+    }
+
+    /// The chat, ticket or review on the screen.
+    private var onScreenNow: String? {
+        switch screen { case .conversation(let id): id; case .elsewhere(let t, _): t.id; default: nil }
+    }
+    var needingYou: [Thread] { Search.needingYou(threads, besides: onScreenNow) }
+
+    /// ⌘J: to the next one that needs you.
+    func jump() {
+        guard !opening else { return }
+        if let t = Search.next(threads, after: onScreenNow, passed: &passed) { open(t.id) }
+        else { problem = onScreenNow == nil ? "Nothing needs you right now." : "Nothing else needs you right now." }
     }
 
     /// ⌘K: to the search, and from there back to the conversation you came from.
