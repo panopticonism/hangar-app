@@ -1,0 +1,221 @@
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+
+private final class Panel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// The floating panel: small while searching, larger for a conversation. It takes the keyboard without
+/// making Hangar the active app, so hiding it leaves you where you were.
+@MainActor
+final class PanelController: NSObject, NSWindowDelegate {
+    private let model: AppModel
+    private let panel: Panel
+    var window: NSWindow { panel }
+    /// Opens the menu bar icon's settings.
+    var showSettings: () -> Void = {}
+    private var placing = false
+    private var hiddenAt = Date.distantPast
+    private var monitor: Any?
+    static let listSize = NSSize(width: 860, height: 560)
+
+    init(model: AppModel) {
+        self.model = model
+        panel = Panel(contentRect: NSRect(origin: .zero, size: Self.listSize),
+                      styleMask: [.nonactivatingPanel, .titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        super.init()
+        panel.title = "Hangar"
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { panel.standardWindowButton(b)?.isHidden = true }
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .utilityWindow
+        panel.backgroundColor = Theme.background
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        panel.delegate = self
+        let host = NSHostingView(rootView: RootView(model: model, pin: { [weak self] in self?.togglePin() }))
+        // The window decides the size, not the content
+        host.sizingOptions = []
+        panel.contentView = host
+        applyPin()
+        model.stepAside = { [weak self] in self?.stepAside() }
+        model.comeBack = { [weak self] in self?.show() }
+        model.onScreen = { [weak self] in self?.place() }
+        model.terminalSize = { [weak self] in
+            guard let self else { return Self.listSize }
+            let s = self.conversationSize
+            return NSSize(width: s.width - 2 * TerminalHost.inset, height: s.height - ConversationView.headerHeight - TerminalHost.inset)
+        }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard let self, e.window === self.panel else { return e }
+            return self.handle(e) ? nil : e
+        }
+    }
+
+    func toggle() { panel.isVisible && panel.isKeyWindow ? hide() : show() }
+
+    /// A click on the menu bar icon has already closed an unpinned panel by the time it's handled.
+    func toggleFromMenuBar() { if Date().timeIntervalSince(hiddenAt) > 0.3 { toggle() } }
+
+    func show() {
+        if !panel.isVisible { place(moveToMouse: true) }
+        model.visible = true
+        #if DEBUG
+        // A scripted run stays out of your way: off the screen, without the keyboard
+        if SelfTest.active { panel.setFrameOrigin(NSPoint(x: -4000, y: 0)); panel.orderBack(nil); return }
+        #endif
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    func hide() {
+        panel.orderOut(nil)
+        hiddenAt = Date()
+        model.confirming = nil
+        model.leaveLabel()
+        model.visible = false
+    }
+
+    /// If the app something opens in is already the active one, its coming forward doesn't take the keyboard
+    /// from the panel, which would stay on top of it. A pinned panel stays, behind the other windows.
+    private func stepAside() {
+        hide()
+        if model.pinned { model.visible = true; panel.orderBack(nil) }
+    }
+
+    private func togglePin() { model.pinned.toggle(); applyPin() }
+    private func applyPin() { panel.level = model.pinned ? .normal : .floating }
+
+    // MARK: Size and place
+
+    private var conversationSize: NSSize {
+        let d = UserDefaults.standard
+        let w = d.double(forKey: "width"), h = d.double(forKey: "height")
+        let room = (panel.screen ?? NSScreen.main)?.visibleFrame.size ?? NSSize(width: 1200, height: 800)
+        return NSSize(width: min(w == 0 ? 980 : w, room.width), height: min(h == 0 ? 720 : h, room.height))
+    }
+
+    private var inConversation: Bool { if case .conversation = model.screen { true } else { false } }
+
+    private func place(moveToMouse: Bool = false) {
+        let mouse = NSEvent.mouseLocation
+        let screen = (moveToMouse && !model.pinned ? NSScreen.screens.first { $0.frame.contains(mouse) } : panel.screen) ?? NSScreen.main
+        guard let area = screen?.visibleFrame else { return }
+        let size = inConversation ? conversationSize : Self.listSize
+        // The top edge stays put as it grows; a fresh one opens in the upper part of the screen
+        let fresh = !panel.isVisible && !model.pinned
+        let top = fresh ? area.maxY - area.height * 0.14 : panel.frame.maxY
+        let midX = fresh ? area.midX : panel.frame.midX
+        var f = NSRect(x: midX - size.width / 2, y: top - size.height, width: size.width, height: size.height)
+        f.origin.x = min(max(f.minX, area.minX), area.maxX - f.width)
+        f.origin.y = min(max(f.minY, area.minY), area.maxY - f.height)
+        #if DEBUG
+        if SelfTest.active { f.origin = NSPoint(x: -4000, y: 0) }
+        #endif
+        placing = true
+        panel.minSize = inConversation ? NSSize(width: 560, height: 320) : Self.listSize
+        panel.maxSize = inConversation ? NSSize(width: 10000, height: 10000) : Self.listSize
+        panel.setFrame(f, display: true)
+        placing = false
+    }
+
+    func windowDidResize(_: Notification) {
+        guard !placing, inConversation else { return }
+        UserDefaults.standard.set(panel.frame.width, forKey: "width")
+        UserDefaults.standard.set(panel.frame.height, forKey: "height")
+    }
+
+    func windowDidResignKey(_: Notification) { if !model.pinned { hide() } }
+
+    // MARK: Keys
+
+    /// Whether Hangar took the key. In a conversation everything without ⌘ is Claude's, Esc included.
+    private func handle(_ e: NSEvent) -> Bool {
+        let mods = e.modifierFlags.intersection([.command, .shift, .option, .control])
+        let key = Int(e.keyCode)
+        if let r = model.confirming {
+            switch key {
+            case kVK_Escape: model.confirming = nil
+            case kVK_Tab, kVK_LeftArrow, kVK_RightArrow: if r.blocked == nil { model.deleteSelected.toggle() }
+            case kVK_Return, kVK_ANSI_KeypadEnter: if r.blocked == nil, model.deleteSelected { model.delete(r) } else { model.confirming = nil }
+            default: break
+            }
+            return true
+        }
+        if case .label = model.screen {
+            if (panel.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return false }
+            switch key {
+            case kVK_Escape: model.leaveLabel(); return true
+            case kVK_DownArrow: model.move(1); return true
+            case kVK_UpArrow: model.move(-1); return true
+            case kVK_Return, kVK_ANSI_KeypadEnter: model.pickLabel(model.highlighted); return true
+            default:
+                // Only editing keys; the rest are about the list you came from
+                if mods == .command, !["a", "c", "v", "x", "z", "q", "w"].contains(e.charactersIgnoringModifiers), key != kVK_Delete { return true }
+            }
+        }
+        let labelling = if case .label = model.screen { true } else { false }
+        if mods == .command, !(labelling && key == kVK_Delete) {
+            if key == kVK_Delete { return model.act(shortcut: "⌘⌫") }
+            if let c = e.charactersIgnoringModifiers?.uppercased(), ["D", "G", "T", "O", "L"].contains(c) { _ = model.act(shortcut: "⌘\(c)"); return true }
+            switch e.charactersIgnoringModifiers {
+            case "k": model.toggleSearch(); return true
+            case "n": model.newChat(); return true
+            case "p": togglePin(); return true
+            case "w": hide(); return true
+            case ",": showSettings(); return true
+            case "+", "=": model.fontSize += 1; return true
+            case "-": model.fontSize -= 1; return true
+            case "0": model.fontSize = 13; return true
+            case let c?:
+                if model.screen == .list, let n = Int(c), (1...9).contains(n) { model.openRow(n - 1); return true }
+            default: break
+            }
+        }
+        if mods == [.command, .shift], let c = e.charactersIgnoringModifiers?.uppercased(), ["G", "T"].contains(c) {
+            _ = model.act(shortcut: "⇧⌘\(c)")
+            return true
+        }
+        switch model.screen {
+        case .list:
+            // Enter and the arrows belong to an input method while it's composing
+            if (panel.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return false }
+            switch key {
+            case kVK_Escape: if model.query.isEmpty { hide() } else { model.query = "" }; return true
+            case kVK_Tab: return true
+            case kVK_DownArrow: model.move(1); return true
+            case kVK_UpArrow: model.move(-1); return true
+            case kVK_Return, kVK_ANSI_KeypadEnter:
+                if mods == .command { model.newChat(model.newChatTitle) } else { model.openRow(model.highlighted) }
+                return true
+            default: return false
+            }
+        case .label: return false
+        case .elsewhere(let t, let app):
+            switch key {
+            case kVK_Escape: model.show(.list); return true
+            case kVK_Return, kVK_ANSI_KeypadEnter: model.showElsewhere(t, app: app); return true
+            default: return false
+            }
+        case .conversation(let id):
+            guard let s = model.sessions[id] else { return false }
+            if !s.running {
+                if key == kVK_Return { model.open(id); return true }
+                return false
+            }
+            // A new line in Claude's prompt
+            if key == kVK_Return, mods == .shift { s.terminal.send(txt: "\u{1b}\r"); return true }
+            // Claude reads a copied picture itself, on ⌃V
+            if mods == .command, e.charactersIgnoringModifiers == "v" {
+                let pb = NSPasteboard.general
+                if pb.string(forType: .string) == nil, pb.canReadObject(forClasses: [NSImage.self]) {
+                    s.terminal.send(txt: "\u{16}")
+                    return true
+                }
+            }
+            return false
+        }
+    }
+}

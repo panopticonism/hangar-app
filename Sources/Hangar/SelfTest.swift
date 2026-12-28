@@ -1,0 +1,55 @@
+#if DEBUG
+import AppKit
+
+/// Drives the panel with key events and saves pictures of it, for checking the app without a screen.
+/// HANGAR_SCRIPT="type:hello|key:36|cmd:k|wait:2|shot:/tmp/a.png|quit" swift run Hangar
+@MainActor
+enum SelfTest {
+    static let active = ProcessInfo.processInfo.environment["HANGAR_SCRIPT"] != nil
+
+    static func run(panel: NSWindow, model: AppModel, statusItem: NSStatusItem) {
+        guard let script = ProcessInfo.processInfo.environment["HANGAR_SCRIPT"] else { return }
+        Task {
+            for step in script.split(separator: "|") {
+                let parts = step.split(separator: ":", maxSplits: 1).map(String.init)
+                let arg = parts.count > 1 ? parts[1] : ""
+                switch parts[0] {
+                case "wait": try? await Task.sleep(for: .seconds(Double(arg) ?? 1))
+                case "type": for c in arg { press(panel, code: 0xFF, chars: String(c)) }
+                case "key": press(panel, code: UInt16(arg) ?? 0, chars: arg == "36" ? "\r" : arg == "53" ? "\u{1b}" : arg == "48" ? "\t" : "\u{F701}")
+                case "shiftreturn": press(panel, code: 36, chars: "\r", mods: .shift)
+                case "cmd": press(panel, code: 0xFF, chars: arg, mods: .command)
+                case "query": model.query = arg
+                case "delete": press(panel, code: 51, chars: "\u{7f}", mods: .command)
+                case "rows": for t in model.results { print("-", t.title, "|", t.detail, "|", model.actions(for: t).map(\.title), "| changed", model.changes(of: t), "|", model.pullRequests(of: t).map { "\($0.number) \($0.state) \($0.checks)" }) }
+                case "iconclick": statusItem.button?.performClick(nil)
+                case "problem": print("problem:", model.problem ?? "-")
+                case "shot": shoot(panel, to: arg)
+                case "say": print(arg, "visible:", panel.isVisible, "key:", panel.isKeyWindow, "query:", model.query, "pinned:", model.pinned, "shortcut ok:", !HotKey.failed, "screen:", model.screen, "responder:", panel.firstResponder.map { String(describing: type(of: $0)) } ?? "-", "frame:", panel.frame)
+                case "icon":
+                    let b = statusItem.button
+                    print("icon visible:", statusItem.isVisible, "image:", b?.image?.size as Any, "frame:", b?.window?.frame as Any, "occluded:", b?.window.map { !$0.occlusionState.contains(.visible) } as Any)
+                case "quit": NSApp.terminate(nil)
+                default: break
+                }
+                try? await Task.sleep(for: .milliseconds(120))
+            }
+        }
+    }
+
+    private static func press(_ w: NSWindow, code: UInt16, chars: String, mods: NSEvent.ModifierFlags = []) {
+        guard let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: w.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars,
+                                       isARepeat: false, keyCode: code) else { return }
+        NSApp.postEvent(e, atStart: false)
+    }
+
+    /// What the window server shows for the window; an app may always capture its own.
+    private static func shoot(_ w: NSWindow, to path: String) {
+        typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        guard let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"),
+              let image = unsafeBitCast(f, to: Capture.self)(.null, 8, UInt32(w.windowNumber), 1)?.takeRetainedValue() else { print("no picture"); return }
+        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(filePath: path))
+    }
+}
+#endif

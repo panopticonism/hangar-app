@@ -1,0 +1,512 @@
+import AppKit
+import HangarCore
+import SwiftTerm
+import SwiftUI
+
+enum Theme {
+    static let background = NSColor(srgbRed: 0.086, green: 0.094, blue: 0.110, alpha: 1)
+    static let text = NSColor(srgbRed: 0.90, green: 0.91, blue: 0.93, alpha: 1)
+    static let accent = NSColor(srgbRed: 0.36, green: 0.62, blue: 1, alpha: 1)
+
+    static let ink = SwiftUI.Color(nsColor: text)
+    static let quiet = SwiftUI.Color.white.opacity(0.58)
+    static let rule = SwiftUI.Color.white.opacity(0.09)
+    static let label = SwiftUI.Color(.sRGB, red: 0.74, green: 0.62, blue: 0.98)
+    static let raised = SwiftUI.Color(.sRGB, red: 0.13, green: 0.14, blue: 0.16)
+    static let selected = SwiftUI.Color.white.opacity(0.10)
+}
+
+extension AgentState {
+    var color: SwiftUI.Color {
+        switch self {
+        case .needsInput: .orange
+        case .working: SwiftUI.Color(nsColor: Theme.accent)
+        case .idle: .green
+        case .stopped: SwiftUI.Color.white.opacity(0.25)
+        }
+    }
+    var label: String {
+        switch self { case .needsInput: "Waiting on you"; case .working: "Working"; case .idle: "Idle"; case .stopped: "" }
+    }
+}
+
+struct RootView: View {
+    let model: AppModel
+    let pin: () -> Void
+
+    var body: some View {
+        Group {
+            switch model.screen {
+            case .list: ListView(model: model)
+            case .conversation(let id):
+                if let s = model.sessions[id] { ConversationView(model: model, session: s, pin: pin) }
+            case .label(let id): if let t = model.thread(id) { LabelView(model: model, thread: t) }
+            case .elsewhere(let t, let app): ElsewhereView(model: model, thread: t, app: app)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SwiftUI.Color(nsColor: Theme.background))
+        .foregroundStyle(Theme.ink)
+        .overlay(alignment: .bottom) {
+            if let p = model.problem {
+                Text(p).font(.system(size: 12)).foregroundStyle(.orange).lineLimit(2)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.raised))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.rule))
+                    .padding(.bottom, 44)
+            }
+        }
+        .overlay {
+            if let r = model.confirming {
+                ZStack {
+                    SwiftUI.Color.black.opacity(0.5).onTapGesture { model.confirming = nil }
+                    ConfirmView(model: model, removal: r)
+                }
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// What a chat or ticket is about: its repo and branch, tickets, pull requests with their CI, and changes.
+/// Each opens what it names.
+struct FactsView: View {
+    let model: AppModel
+    let thread: Thread
+    /// Whether the shortcuts are about this one now.
+    let keys: Bool
+
+    var body: some View {
+        let prs = model.pullRequests(of: thread)
+        let changes = model.changes(of: thread)
+        HStack(spacing: 12) {
+            Label(place, systemImage: thread.worktrees.isEmpty && thread.checkout == nil ? "folder" : "arrow.triangle.branch")
+                .labelStyle(Tight()).layoutPriority(-1)
+            if let l = thread.label {
+                link(.label) { Label(l, systemImage: "bookmark.fill").labelStyle(Tight()).foregroundStyle(Theme.label) }
+            }
+            ForEach(model.issues(of: thread)) { i in link(.issue(i)) { Label(i.label, systemImage: "tag").labelStyle(Tight()) } }
+            ForEach(prs) { p in
+                link(.pullRequest(p)) {
+                    HStack(spacing: 5) {
+                        Label(String("#\(p.number)"), systemImage: "arrow.triangle.pull").labelStyle(Tight())
+                        if let ci = p.ci { Image(systemName: ci.icon).foregroundStyle(ci.color); Text(ci.label).foregroundStyle(ci.color) } else { Text(p.word) }
+                    }
+                }
+            }
+            if changes > 0 {
+                link(.changes) { Label("\(changes) changed", systemImage: "plus.forwardslash.minus").labelStyle(Tight()) }
+            }
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(Theme.quiet)
+        .lineLimit(1)
+    }
+
+    private var place: String {
+        let branches = Set(thread.worktrees.map(\.branch))
+        return branches.count == 1 ? "\(thread.detail) · \(branches.first!)" : thread.detail
+    }
+
+    private func link(_ a: Action, @ViewBuilder label: () -> some View) -> some View {
+        Button { model.act(a, on: thread) } label: {
+            HStack(spacing: 5) {
+                label()
+                // The rest have theirs under their button
+                if keys, !a.hasButton, let k = model.shortcut(a, on: thread) { KeyText(key: k) }
+            }
+            .contentShape(Rectangle())
+        }
+            .buttonStyle(.plain).fixedSize().help(a.title)
+    }
+
+    private struct Tight: LabelStyle {
+        func makeBody(configuration c: Configuration) -> some View { HStack(spacing: 4) { c.icon.font(.system(size: 10)); c.title } }
+    }
+}
+
+extension PullRequest {
+    /// CI matters until it's merged or closed.
+    var ci: (icon: String, color: SwiftUI.Color, label: String)? {
+        guard isOpen else { return nil }
+        return switch checks {
+        case .fail: ("xmark.circle.fill", .red, "CI failing")
+        case .pending: ("clock.fill", .yellow, "CI running")
+        case .pass: ("checkmark.circle.fill", .green, review == "APPROVED" ? "Approved" : review == "CHANGES_REQUESTED" ? "Changes requested" : "CI passed")
+        case .none: nil
+        }
+    }
+    var word: String {
+        switch state { case .open: "open"; case .draft: "draft"; case .merged: "merged"; case .closed: "closed" }
+    }
+}
+
+struct KeyText: View {
+    let key: String
+    var body: some View {
+        Text(key).font(.system(size: 10, weight: .medium)).foregroundStyle(SwiftUI.Color.white.opacity(0.62)).fixedSize()
+    }
+}
+
+/// What you can do with a chat or ticket that its facts don't already open.
+struct ActionButtons: View {
+    let model: AppModel
+    let thread: Thread
+    let prominent: Bool
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(model.actions(for: thread).filter(\.hasButton)) { a in
+                IconButton(icon: a == .label && thread.label != nil ? "bookmark.fill" : a.icon, key: "⌘\(a.key)", help: a.title,
+                           prominent: prominent, danger: a == .delete) { model.act(a, on: thread) }
+            }
+        }
+    }
+
+    private struct IconButton: View {
+        let icon: String, key: String, help: String, prominent: Bool, danger: Bool
+        let action: () -> Void
+        @State private var over = false
+
+        var body: some View {
+            Button(action: action) {
+                VStack(spacing: 3) {
+                    Image(systemName: icon)
+                        .font(.system(size: 13))
+                        .foregroundStyle(over ? (danger ? SwiftUI.Color.red : Theme.ink) : SwiftUI.Color.white.opacity(prominent ? 0.75 : 0.32))
+                        .frame(height: 16)
+                    KeyText(key: key).opacity(prominent ? 1 : 0.45)
+                }
+                .frame(width: 34, height: 38)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(over ? Theme.selected : .clear))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { over = $0 }
+            .help(help)
+            .accessibilityLabel(help)
+        }
+    }
+}
+
+struct ConfirmView: View {
+    @Bindable var model: AppModel
+    let removal: Removal
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(removal.blocked == nil ? "Delete “\(removal.thread.title)”?" : "“\(removal.thread.title)” can't be deleted yet")
+                    .font(.system(size: 15, weight: .medium)).lineLimit(2)
+                Text(message).font(.system(size: 12.5)).foregroundStyle(Theme.quiet).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(20)
+            Rectangle().fill(Theme.rule).frame(height: 1)
+            HStack(spacing: 8) {
+                if removal.blocked == nil {
+                    choice("Cancel", selected: !model.deleteSelected, color: .white.opacity(0.22)) { model.confirming = nil }
+                    choice("Delete", selected: model.deleteSelected, color: SwiftUI.Color(.sRGB, red: 0.78, green: 0.22, blue: 0.2)) { model.delete(removal) }
+                } else {
+                    choice("OK", selected: true, color: .white.opacity(0.22)) { model.confirming = nil }
+                }
+            }
+            .padding(12)
+        }
+        .frame(width: 440)
+        .background(SwiftUI.Color(nsColor: Theme.background))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(SwiftUI.Color.white.opacity(0.16)))
+        .shadow(color: .black.opacity(0.5), radius: 24, y: 10)
+    }
+
+    /// The selected one is filled and carries the ⏎ that presses it.
+    private func choice(_ title: String, selected: Bool, color: SwiftUI.Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(title).fontWeight(selected ? .semibold : .regular)
+                if selected { Text("⏎").opacity(0.8) } else if title == "Cancel" { Text("esc").foregroundStyle(Theme.quiet) }
+            }
+            .font(.system(size: 13))
+            .foregroundStyle(selected ? SwiftUI.Color.white : Theme.quiet)
+            .frame(maxWidth: .infinity)
+            .frame(height: 34)
+            .background(RoundedRectangle(cornerRadius: 8).fill(selected ? color : .clear))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? .clear : Theme.rule))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var message: String {
+        let t = removal.thread
+        if let why = removal.blocked { return why + " Commit and push, or discard it, first." }
+        let running = model.sessions[t.id]?.running == true ? "Its Claude stops. " : ""
+        let kept = "The conversation stays in Claude Code's history (claude --resume)."
+        guard !t.worktrees.isEmpty else { return "\(running)It goes from Hangar and the editor's sidebar. \(kept)" }
+        if t.kind == .chat { return "\(running)Its worktrees stay, as tickets of their own. \(kept)" }
+        let list = t.worktrees.map { "• \($0.repo): \($0.branch)" }.joined(separator: "\n")
+        return "\(running)This deletes these worktrees and their local branches:\n\(list)\n\nEverything in them is pushed. Files git ignores, like .env, go too. \(kept)"
+    }
+}
+
+/// The search field, on top of both the list and the labels.
+struct SearchField: View {
+    let icon: String
+    let prompt: String
+    @Binding var text: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).font(.system(size: 18)).foregroundStyle(Theme.quiet).frame(width: 20)
+            TextField(prompt, text: $text).textFieldStyle(.plain).font(.system(size: 20)).focused($focused)
+        }
+        .padding(.horizontal, 20)
+        .frame(height: 60)
+        .onAppear { focused = true }
+    }
+}
+
+struct Hint: View {
+    let key: String
+    let what: String
+    var body: some View { HStack(spacing: 5) { Text(key).fontWeight(.medium); Text(what).foregroundStyle(Theme.quiet) }.fixedSize() }
+}
+
+struct LabelView: View {
+    @Bindable var model: AppModel
+    let thread: Thread
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SearchField(icon: "bookmark", prompt: "Label “\(thread.title)”", text: $model.query)
+            Rectangle().fill(Theme.rule).frame(height: 1)
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(Array(model.labelChoices.enumerated()), id: \.element.id) { i, c in
+                        HStack(spacing: 12) {
+                            Image(systemName: c == .remove ? "bookmark.slash" : c == .create(c.title.replacingOccurrences(of: "New label: ", with: "")) ? "plus" : "bookmark.fill")
+                                .font(.system(size: 13)).foregroundStyle(c == .remove ? Theme.quiet : Theme.label).frame(width: 18)
+                            Text(c.title).font(.system(size: 14))
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 40)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(i == model.highlighted ? Theme.selected : .clear))
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.pickLabel(i) }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isButton)
+                    }
+                }
+                .padding(8)
+            }
+            Rectangle().fill(Theme.rule).frame(height: 1)
+            HStack(spacing: 16) {
+                Hint(key: "⏎", what: "Choose"); Hint(key: "esc", what: "Back")
+                Spacer()
+                Text("Labelled ones move to the bottom until their Claude asks you something.").foregroundStyle(Theme.quiet)
+            }
+            .font(.system(size: 12))
+            .padding(.horizontal, 20)
+            .frame(height: 34)
+        }
+    }
+}
+
+struct ListView: View {
+    @Bindable var model: AppModel
+    private static let newRow = "new"
+
+    var body: some View {
+        let results = model.results
+        VStack(spacing: 0) {
+            SearchField(icon: "magnifyingglass", prompt: "Search chats and tickets, or start a new chat", text: $model.query)
+            Rectangle().fill(Theme.rule).frame(height: 1)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(results.enumerated()), id: \.element.id) { i, t in
+                            if model.newChatTitle == nil, i == 0 || Search.heading(results[i - 1]) != Search.heading(t) {
+                                Text(Search.heading(t))
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(Theme.quiet)
+                                    .padding(.horizontal, 12)
+                                    .padding(.top, i == 0 ? 2 : 10)
+                                    .padding(.bottom, 2)
+                            }
+                            row(i, icon: t.kind == .chat ? "bubble.left" : "tag", title: t.title, thread: t)
+                        }
+                        if let title = model.newChatTitle {
+                            row(results.count, icon: "plus", title: "New chat: \(title)", thread: nil)
+                                .id(Self.newRow)
+                        } else if results.isEmpty, model.loaded {
+                            Text("No chats yet. Type a message to start one.").foregroundStyle(Theme.quiet).padding(12)
+                        }
+                    }
+                    .padding(8)
+                }
+                .onChange(of: model.highlighted) {
+                    let r = model.results
+                    proxy.scrollTo(r.indices.contains(model.highlighted) ? r[model.highlighted].id : Self.newRow)
+                }
+            }
+            Rectangle().fill(Theme.rule).frame(height: 1)
+            HStack(spacing: 16) {
+                Hint(key: "⏎", what: "Open")
+                Hint(key: "↑↓", what: "Move"); Hint(key: "esc", what: model.query.isEmpty ? "Hide" : "Clear")
+                Spacer()
+                Hint(key: model.newChatTitle == nil ? "⌘N" : "⌘⏎", what: "New chat"); Hint(key: "⌘P", what: model.pinned ? "Unpin" : "Pin")
+                Hint(key: "⌘,", what: "Settings")
+            }
+            .font(.system(size: 12))
+            .padding(.horizontal, 20)
+            .frame(height: 34)
+        }
+    }
+
+    private func row(_ i: Int, icon: String, title: String, thread: Thread?) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).font(.system(size: 13)).foregroundStyle(Theme.quiet).frame(width: 18)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.system(size: 14)).lineLimit(1)
+                if let thread { FactsView(model: model, thread: thread, keys: i == model.highlighted) }
+            }
+            Spacer(minLength: 8)
+            if let t = thread, t.state != .stopped {
+                HStack(spacing: 6) {
+                    Circle().fill(t.state.color).frame(width: 7, height: 7)
+                    Text(t.state.label).foregroundStyle(t.state == .needsInput ? t.state.color : Theme.quiet)
+                }
+                .font(.system(size: 12))
+                .fixedSize()
+            } else if let at = thread?.at, at.timeIntervalSince1970 > 0 {
+                Text(at, format: .relative(presentation: .named)).font(.system(size: 12)).foregroundStyle(Theme.quiet).fixedSize()
+            }
+            if let thread {
+                // Lined up on the right, whether or not there's a repo with changes to open
+                ActionButtons(model: model, thread: thread, prominent: i == model.highlighted)
+                    .frame(width: 142, alignment: .trailing)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: thread == nil ? 40 : 54)
+        .background(RoundedRectangle(cornerRadius: 8).fill(i == model.highlighted ? Theme.selected : .clear))
+        .contentShape(Rectangle())
+        .onTapGesture { model.openRow(i) }
+        .contextMenu {
+            if let t = thread {
+                Button("Open") { model.open(t.id) }
+                Divider()
+                ForEach(model.actions(for: t)) { a in Button(a.title, role: a == .delete ? .destructive : nil) { model.act(a, on: t) } }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(i == model.highlighted ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+struct ConversationView: View {
+    static let headerHeight: CGFloat = 50
+    let model: AppModel
+    let session: Session
+    let pin: () -> Void
+
+    var body: some View {
+        let t = model.thread(session.id)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Circle().fill((session.running ? t?.state ?? .idle : .stopped).color).frame(width: 8, height: 8)
+                Text(t?.title ?? "New chat").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                if let t { FactsView(model: model, thread: t, keys: true) }
+                Spacer()
+                if let t { ActionButtons(model: model, thread: t, prominent: true) }
+                Button { model.toggleSearch() } label: {
+                    HStack(spacing: 5) { Text("⌘K").fontWeight(.medium); Text("Search").foregroundStyle(Theme.quiet) }.font(.system(size: 12))
+                }
+                Button(action: pin) {
+                    Image(systemName: model.pinned ? "pin.fill" : "pin")
+                        .foregroundStyle(model.pinned ? SwiftUI.Color(nsColor: Theme.accent) : Theme.quiet)
+                }
+                .help(model.pinned ? "Unpin (⌘P)" : "Keep open when you click elsewhere (⌘P)")
+                .accessibilityLabel(model.pinned ? "Unpin" : "Pin")
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 16)
+            .frame(height: Self.headerHeight - 1)
+            Rectangle().fill(Theme.rule).frame(height: 1)
+            TerminalHost(terminal: session.terminal)
+            if !session.running {
+                HStack {
+                    Text("Claude stopped\(session.exitCode.map { " (code \($0))" } ?? "").")
+                    Text("⏎ starts it again, ⌘K goes back.").foregroundStyle(Theme.quiet)
+                    Spacer()
+                }
+                .font(.system(size: 12))
+                .padding(.horizontal, 16)
+                .frame(height: 34)
+            }
+        }
+    }
+}
+
+/// Shows a session's terminal, which outlives this view: Claude keeps running while you search.
+struct TerminalHost: NSViewRepresentable {
+    static let inset: CGFloat = 10
+    let terminal: LocalProcessTerminalView
+
+    final class Container: NSView {
+        var terminal: LocalProcessTerminalView? {
+            didSet {
+                guard terminal !== oldValue else { return }
+                if oldValue?.superview === self { oldValue?.removeFromSuperview() }
+                if let terminal { addSubview(terminal) }
+                needsLayout = true
+                focus()
+            }
+        }
+        override func layout() {
+            super.layout()
+            // Never squeezed to nothing on the way: every size reaches Claude, which redraws for it
+            guard bounds.width > 100, bounds.height > 60 else { return }
+            let i = TerminalHost.inset
+            let f = NSRect(x: i, y: i, width: bounds.width - 2 * i, height: bounds.height - i)
+            if terminal?.frame != f { terminal?.frame = f }
+        }
+        override func viewDidMoveToWindow() { focus() }
+        private func focus() {
+            DispatchQueue.main.async { [weak self] in
+                guard let t = self?.terminal, let w = t.window else { return }
+                w.makeFirstResponder(t)
+            }
+        }
+    }
+
+    func makeNSView(context _: Context) -> Container { Container() }
+    func updateNSView(_ v: Container, context _: Context) { v.terminal = terminal }
+}
+
+struct ElsewhereView: View {
+    let model: AppModel
+    let thread: Thread
+    let app: URL?
+
+    var body: some View {
+        let name = app?.deletingPathExtension().lastPathComponent
+        VStack(spacing: 14) {
+            Text(thread.title).font(.system(size: 17, weight: .semibold)).multilineTextAlignment(.center)
+            Text("Its Claude is already running in \(name ?? "another app"). Exit it there to open it here.")
+                .foregroundStyle(Theme.quiet)
+                .multilineTextAlignment(.center)
+            HStack(spacing: 10) {
+                Button("Back") { model.show(.list) }
+                if let name { Button("Show in \(name)") { model.showElsewhere(thread, app: app) }.buttonStyle(.borderedProminent) }
+            }
+            .padding(.top, 6)
+        }
+        .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}

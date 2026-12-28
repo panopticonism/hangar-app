@@ -1,0 +1,45 @@
+import Foundation
+
+public enum Search {
+    public enum Group: Int, Sendable, CaseIterable {
+        case waiting, working, recent, labelled
+    }
+
+    public static func group(_ t: Thread) -> Group {
+        // A label says it can wait, but not a Claude that has stopped to ask you something
+        if t.state == .needsInput { return .waiting }
+        if t.label != nil { return .labelled }
+        return t.state == .working ? .working : .recent
+    }
+
+    public static func heading(_ t: Thread) -> String {
+        switch group(t) { case .waiting: "Waiting on you"; case .working: "Working"; case .recent: "Recent"; case .labelled: t.label ?? "" }
+    }
+
+    /// With no query: Claudes waiting on you, then working, then the rest, then labelled ones by label,
+    /// newest first in each.
+    /// With one: titles starting with it, then every word starting a word, then every word anywhere.
+    public static func results(_ threads: [Thread], query: String) -> [Thread] {
+        let words = fold(query).split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else {
+            func label(_ t: Thread) -> String { group(t) == .labelled ? t.label ?? "" : "" }
+            return threads.sorted {
+                (group($0).rawValue, label($0), -$0.at.timeIntervalSince1970, $0.id) < (group($1).rawValue, label($1), -$1.at.timeIntervalSince1970, $1.id)
+            }
+        }
+        let q = words.joined(separator: " ")
+        return threads.compactMap { t -> (Thread, Int)? in
+            let title = fold(t.title)
+            let all = ([title, fold(t.label ?? ""), fold(t.detail), fold((t.root as NSString).lastPathComponent)] + t.worktrees.map { fold($0.branch) }).joined(separator: " ")
+            let starts = title.split { !$0.isLetter && !$0.isNumber }
+            if title.hasPrefix(q) { return (t, 0) }
+            if words.allSatisfy({ w in starts.contains { $0.hasPrefix(w) } }) { return (t, 1) }
+            if words.allSatisfy({ all.contains($0) }) { return (t, 2) }
+            return nil
+        }
+        .sorted { ($0.1, -$0.0.at.timeIntervalSince1970, $0.0.id) < ($1.1, -$1.0.at.timeIntervalSince1970, $1.0.id) }
+        .map(\.0)
+    }
+
+    static func fold(_ s: String) -> String { s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+}
