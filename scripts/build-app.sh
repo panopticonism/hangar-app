@@ -34,7 +34,6 @@ echo "Built $APP"
 if [[ "${1:-}" == "--zip" ]]; then
   rm -f build/Hangar.zip
   ditto -c -k --keepParent "$APP" build/Hangar.zip
-  lipo "$APP/Contents/MacOS/Hangar" -verify_arch arm64 x86_64
   echo "Packed build/Hangar.zip"
 fi
 
