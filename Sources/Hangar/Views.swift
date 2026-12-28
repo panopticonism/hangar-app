@@ -86,6 +86,19 @@ struct RootView: View {
 
 /// What a chat or ticket is about: its repo and branch, tickets, pull requests with their CI, and changes.
 /// Each opens what it names.
+/// Lines tags up with where the title's letters look centred, between its capitals and its small letters.
+private extension VerticalAlignment {
+    enum Letters: AlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { d[VerticalAlignment.center] } }
+    static let letters = VerticalAlignment(Letters.self)
+}
+
+private extension View {
+    func letters(_ size: CGFloat) -> some View {
+        let font = NSFont.systemFont(ofSize: size)
+        return alignmentGuide(.letters) { $0[.firstTextBaseline] - (font.capHeight + font.xHeight) / 4 }
+    }
+}
+
 struct FactsView: View {
     let model: AppModel
     let thread: Thread
@@ -601,8 +614,8 @@ struct ListView: View {
             Image(systemName: icon).font(.system(size: 13)).foregroundStyle(Theme.quiet).frame(width: 18)
             VStack(alignment: .leading, spacing: 4) {
                 let keys = i == model.highlighted
-                HStack(spacing: 14) {
-                    Text(title).font(.system(size: 14)).lineLimit(1)
+                HStack(alignment: .letters, spacing: 14) {
+                    Text(title).font(.system(size: 14)).lineLimit(1).letters(14)
                     if let thread {
                         FactsView(model: model, thread: thread, keys: keys, part: .tags)
                         if thread.hasRepoLines { FactsView(model: model, thread: thread, keys: keys) }
@@ -660,8 +673,8 @@ struct ConversationView: View {
             HStack(spacing: 10) {
                 Circle().fill((session.running ? t?.state ?? .idle : .stopped).color).frame(width: 8, height: 8)
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 14) {
-                        Text(t?.title ?? "New chat").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    HStack(alignment: .letters, spacing: 14) {
+                        Text(t?.title ?? "New chat").font(.system(size: 13, weight: .semibold)).lineLimit(1).letters(13)
                         if let t {
                             FactsView(model: model, thread: t, keys: true, part: .tags)
                             if t.hasRepoLines { FactsView(model: model, thread: t, keys: true) }
