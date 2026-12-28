@@ -182,6 +182,18 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let editor = NSMenuItem(title: "Open Code In: \(Editor.current?.name ?? "No Editor Found")", action: nil, keyEquivalent: "")
         editor.submenu = editors
         menu.addItem(editor)
+        let search = NSMenu()
+        for s in model.searchable {
+            let it = item(s.name, #selector(pickSource(_:)))
+            it.representedObject = s.name
+            it.state = s.on ? .on : .off
+            search.addItem(it)
+        }
+        if search.items.isEmpty { search.addItem(NSMenuItem(title: "No MCP servers in Claude Code", action: nil, keyEquivalent: "")) }
+        let on = search.items.filter { $0.state == .on }.map(\.title)
+        let also = NSMenuItem(title: on.isEmpty ? "Also Search" : "Also Search: \(on.joined(separator: ", "))", action: nil, keyEquivalent: "")
+        also.submenu = search
+        menu.addItem(also)
         let login = item("Open at Login", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
@@ -216,6 +228,7 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openPanel() { panel.show() }
     @objc private func pickShortcut(_ sender: NSMenuItem) { HotKey.selected = sender.tag; HotKey.register() }
     @objc private func pickEditor(_ sender: NSMenuItem) { UserDefaults.standard.set(sender.representedObject as? String, forKey: "editor") }
+    @objc private func pickSource(_ sender: NSMenuItem) { if let name = sender.representedObject as? String { model.toggleSource(name) } }
     @objc private func toggleLogin() {
         do {
             if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() }

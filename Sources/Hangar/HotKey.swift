@@ -9,10 +9,9 @@ enum HotKey {
         ("⇧⌥Space", kVK_Space, shiftKey | optionKey),
         ("⌥Space", kVK_Space, optionKey),
         ("⌃⌥H", kVK_ANSI_H, controlKey | optionKey),
-        ("⇧⌘Space", kVK_Space, shiftKey | cmdKey),
     ]
     static var selected: Int {
-        get { min(max(UserDefaults.standard.integer(forKey: "shortcut"), 0), choices.count - 1) }
+        get { let i = UserDefaults.standard.integer(forKey: "shortcut"); return choices.indices.contains(i) ? i : 0 }
         set { UserDefaults.standard.set(newValue, forKey: "shortcut") }
     }
     static var onPress: () -> Void = {}

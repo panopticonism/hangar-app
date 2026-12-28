@@ -229,7 +229,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             if (panel.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return false }
             switch key {
             case kVK_Escape: if !model.query.isEmpty { model.query = "" } else if model.sent != nil { model.dropSent() } else { hide() }; return true
-            case kVK_Tab: return true
+            case kVK_Tab: model.attach(model.highlighted); return true
             case kVK_ANSI_V where mods == .command: return model.paste(from: .general)
             case kVK_DownArrow: model.move(1); return true
             case kVK_UpArrow: model.move(-1); return true

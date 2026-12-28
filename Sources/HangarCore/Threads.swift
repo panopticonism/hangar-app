@@ -91,7 +91,11 @@ struct StatusRecord: Codable {
     /// Whether it waits for an answer, rather than an approval.
     var asks: Bool?
 }
-struct Settings: Codable { var start: String? }
+struct Settings: Codable {
+    var start: String?
+    /// The MCP servers to search, by name, and how each does it.
+    var sources: [String: Source.SearchTool]?
+}
 
 /// Reads chats and tickets from Hangar's files, git and the running Claudes.
 public final class ThreadStore: @unchecked Sendable {
@@ -103,14 +107,23 @@ public final class ThreadStore: @unchecked Sendable {
 
     /// The folder new chats start in and tickets are looked for in. Nil until you've picked one, or when it's gone.
     public var start: String? {
-        (try? JSONDecoder().decode(Settings.self, from: Data(contentsOf: paths.settings)))?.start
+        settings.start
             .flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
     }
 
-    public func setStart(_ dir: String) throws {
+    private var settings: Settings { (try? JSONDecoder().decode(Settings.self, from: Data(contentsOf: paths.settings))) ?? Settings() }
+
+    private func change(_ edit: (inout Settings) -> Void) throws {
+        var s = settings
+        edit(&s)
         try FileManager.default.createDirectory(at: paths.data, withIntermediateDirectories: true)
-        try JSONEncoder().encode(Settings(start: dir)).write(to: paths.settings, options: .atomic)
+        try JSONEncoder().encode(s).write(to: paths.settings, options: .atomic)
     }
+
+    public func setStart(_ dir: String) throws { try change { $0.start = dir } }
+
+    public var sources: [String: Source.SearchTool] { settings.sources ?? [:] }
+    public func setSource(_ name: String, _ tool: Source.SearchTool?) throws { try change { $0.sources = ($0.sources ?? [:]).merging([name: tool].compactMapValues { $0 }) { $1 }.filter { tool != nil || $0.key != name } } }
 
     public func threads(running: [String: pid_t]) -> [Thread] {
         lock.lock(); defer { lock.unlock() }

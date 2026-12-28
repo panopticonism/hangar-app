@@ -26,6 +26,8 @@ enum SelfTest {
                 case "states": print("states:", model.threads.map { "\($0.title): \($0.state)" }, "start:", model.start ?? "-")
                 case "query": model.query = arg
                 case "send": if let s = Sent(text: (try? String(contentsOfFile: arg, encoding: .utf8)) ?? "", app: "Slack") { model.receive(s) }
+                case "source": model.toggleSource(arg)
+                case "searchable": print("searchable:", model.searchable)
                 case "clip":
                     let pb = NSPasteboard(name: .init("hangar-selftest"))
                     pb.clearContents()

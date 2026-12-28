@@ -131,8 +131,8 @@ final class AppModel {
     }
 
     enum Row: Identifiable {
-        case thread(Thread), offer(Offer)
-        var id: String { switch self { case .thread(let t): t.id; case .offer(let o): "offer:\(o.id)" } }
+        case thread(Thread), offer(Offer), said(Thread, String), found(Found)
+        var id: String { switch self { case .thread(let t): t.id; case .offer(let o): "offer:\(o.id)"; case .said(let t, _): "said:\(t.id)"; case .found(let f): "found:\(f.id)" } }
         var thread: Thread? { if case .thread(let t) = self { t } else { nil } }
     }
 
@@ -141,6 +141,13 @@ final class AppModel {
     private(set) var sent: Sent?
     /// What goes into a conversation's prompt as soon as its Claude can take it.
     private(set) var held: [String: Sent] = [:]
+    /// What the last search found besides titles: in conversations, and in each source, or why it couldn't.
+    private(set) var said: [Talk.Match] = []
+    private(set) var found: [String: [Found]] = [:]
+    private(set) var troubles: [String: String] = [:]
+    @ObservationIgnored private var searching: Task<Void, Never>?
+    @ObservationIgnored private let talk = Talk()
+    @ObservationIgnored private var sources: [String: Source] = [:]
     private(set) var loaded = false
     /// Where Hangar starts. Until there is one, the list asks for it.
     private(set) var start: String?
@@ -156,7 +163,7 @@ final class AppModel {
     @ObservationIgnored var focus: (NSView) -> Void = { _ in }
     @ObservationIgnored var hasFocus: (NSView) -> Bool = { _ in false }
     private(set) var screen = Screen.list
-    var query = "" { didSet { if query != oldValue, !isNamingTicket { highlighted = 0 } } }
+    var query = "" { didSet { if query != oldValue, !isNamingTicket { highlighted = 0 }; if query != oldValue { searchFurther() } } }
     var highlighted = 0
     var pinned = false
     /// Shown for a few seconds.
@@ -237,7 +244,10 @@ final class AppModel {
     /// With something sent and nothing typed, starting something new comes first.
     var rows: [Row] {
         let found = results.map(Row.thread), new = offers.map(Row.offer)
-        return newChatTitle == nil ? new + found : found + new
+        if newChatTitle == nil { return new + found }
+        let shown = Set(results.map(\.id))
+        let said = said.filter { !shown.contains($0.thread) }.prefix(3).compactMap { m in thread(m.thread).map { Row.said($0, m.line) } }
+        return found + new + said + self.found.sorted { $0.key < $1.key }.flatMap { $0.value.prefix(3) }.map(Row.found)
     }
     var rowCount: Int { rows.count }
     func thread(_ id: String) -> Thread? { threads.first { $0.id == id } }
@@ -252,11 +262,99 @@ final class AppModel {
         let r = rows
         guard r.indices.contains(i) else { return }
         switch r[i] {
-        case .thread(let t): if give(to: t) { open(t.id) }
+        case .thread(let t), .said(let t, _): if give(to: t) { open(t.id) }
+        case .found(let f): if let url = f.url { stepAside(); NSWorkspace.shared.open(url) } else { attach(i) }
         case .offer(.chat(let t)): newChat(t)
         case .offer(.ticket): nameTicket()
         case .offer(.review(let l)): review(l)
         }
+    }
+
+    // MARK: Searching further
+
+    private enum Further: Sendable { case said([Talk.Match]), found(String, [Found]), failed(String, String?) }
+
+    /// Inside conversations and in the sources you've picked, once you stop typing. A few words only: longer ones are a message, not a search.
+    private func searchFurther() {
+        searching?.cancel()
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard screen == .list, q.count > 2, q.count <= 60, q.split(whereSeparator: \.isWhitespace).count <= 6, !q.contains("://") else {
+            (said, found, troubles) = ([], [:], [:])
+            return
+        }
+        let threads = threads, paths = store.paths, picked = sent == nil ? store.sources : [:], start = start
+        searching = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            let servers = picked.isEmpty ? [] : await Task.detached { Server.all(paths, start: start) }.value
+            found = found.filter { picked[$0.key] != nil }
+            await withTaskGroup(of: Further.self) { group in
+                // Side by side: the first look into a long conversation takes a few seconds
+                group.addTask { [talk] in .said(await talk.search(q, in: threads, paths: paths)) }
+                for s in servers {
+                    guard let tool = picked[s.name] else { continue }
+                    let source = source(s)
+                    group.addTask { do { return .found(s.name, try await source.search(q, with: tool)) } catch { return .failed(s.name, (error as? Problem)?.text) } }
+                }
+                for await r in group where !Task.isCancelled {
+                    keepingRow {
+                        switch r {
+                        case .said(let m): said = m
+                        case .found(let name, let f): found[name] = f; troubles[name] = nil
+                        case .failed(let name, let why): found[name] = nil; troubles[name] = why
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// What comes in late doesn't move the highlight to another row.
+    private func keepingRow(_ change: () -> Void) {
+        let before = rows, id = before.indices.contains(highlighted) ? before[highlighted].id : nil
+        change()
+        if let i = rows.firstIndex(where: { $0.id == id }) { highlighted = i } else { highlighted = min(highlighted, max(0, rowCount - 1)) }
+    }
+
+    private func source(_ s: Server) -> Source {
+        if let have = sources[s.name], have.server == s { return have }
+        if let old = sources[s.name] { Task { await old.stop() } }
+        let new = Source(s)
+        sources[s.name] = new
+        return new
+    }
+
+    /// The servers there are to pick from, and whether each is searched.
+    var searchable: [(name: String, on: Bool)] {
+        let on = store.sources
+        return Server.all(store.paths, start: start).map { ($0.name, on[$0.name] != nil) }
+    }
+
+    func toggleSource(_ name: String) {
+        guard store.sources[name] == nil else {
+            do { try store.setSource(name, nil) } catch { problem = "Couldn't save that: \(error.localizedDescription)" }
+            if let s = sources.removeValue(forKey: name) { Task { await s.stop() } }
+            found[name] = nil; troubles[name] = nil
+            return
+        }
+        guard busy == nil, let server = Server.all(store.paths, start: start).first(where: { $0.name == name }) else { return }
+        busy = "Asking \(name) how to search"
+        comeBack()
+        Task {
+            defer { busy = nil }
+            do {
+                try store.setSource(name, try await source(server).searchTool())
+                searchFurther()
+            } catch { problem = (error as? Problem)?.text ?? "Couldn't save that: \(error.localizedDescription)" }
+        }
+    }
+
+    /// Takes something a source found along, like something sent.
+    func attach(_ i: Int) {
+        guard rows.indices.contains(i), case .found(let f) = rows[i], let s = Sent(text: f.text, app: f.source) else { return }
+        query = ""
+        sent = s.fitted(store.paths)
+        highlighted = 0
     }
 
     // MARK: Sent from other apps
@@ -931,6 +1029,7 @@ final class AppModel {
     func stopAll() {
         sessions.values.forEach { $0.stop() }
         shells.keys.forEach(closeShells)
+        for s in sources.values { Task { await s.stop() } }
     }
 
     // MARK: Shells

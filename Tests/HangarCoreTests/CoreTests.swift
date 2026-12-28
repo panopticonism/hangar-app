@@ -530,3 +530,73 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     Sent.tidy(p, now: Date().addingTimeInterval(31 * 86400)); #expect(!FileManager.default.fileExists(atPath: f[0]))
     #expect(Sent(text: "short")?.fitted(p) == Sent(text: "short"))
 }
+
+@Test func picksOnlyASafeSearch() {
+    func tool(_ name: String, readOnly: Bool? = true, _ props: [String], required: [String] = ["query"]) -> [String: Any] {
+        ["name": name, "annotations": readOnly.map { ["readOnlyHint": $0] } ?? [:],
+         "inputSchema": ["properties": Dictionary(uniqueKeysWithValues: props.map { ($0, ["type": "string"]) }), "required": required]]
+    }
+    #expect(Source.pick([tool("search_and_replace", readOnly: false, ["query"]), tool("list", ["query"]), tool("web_search", ["query"]), tool("search_notes", ["query", "limit"])])
+        == Source.SearchTool(name: "search_notes", argument: "query"))
+    #expect(Source.pick([tool("search", readOnly: nil, ["query"]), tool("search_in", ["query", "folder"], required: ["query", "folder"])]) == nil)
+}
+
+@Test func readsWhatASourceFound() {
+    #expect(Source.found([["type": "text", "text": "No notes match “x”."]], source: "n").isEmpty)
+    let plain = Source.found([["type": "text", "text": "### Standup\n\n- [00:10] Me: checkout"]], source: "n")
+    #expect(plain.count == 1 && plain[0].title == "Standup" && plain[0].line == "[00:10] Me: checkout" && plain[0].url == nil)
+    let links = Source.found([["type": "text", "text": "2 pages"], ["type": "resource_link", "uri": "https://n/a", "name": "a", "title": "Plan", "description": "line"],
+                              ["type": "resource_link", "uri": "file:///bin/ls", "name": "b"]], source: "n")
+    #expect(links.map(\.title) == ["Plan", "b"] && links[0].url != nil && links[1].url == nil)
+}
+
+@Test(.timeLimit(.minutes(1))) func searchesAServer() async throws {
+    let p = try tempHome()
+    defer { try? FileManager.default.removeItem(at: p.home) }
+    try write(#"""
+    import sys, json, os
+    for l in sys.stdin:
+        m = json.loads(l)
+        if "id" not in m: continue
+        print(json.dumps({"jsonrpc": "2.0", "method": "notifications/message", "params": {}}))
+        r = {"initialize": {"protocolVersion": "2025-06-18"}, "tools/list": {"tools": [{"name": "search", "annotations": {"readOnlyHint": True}, "inputSchema": {"properties": {"q": {"type": "string"}}, "required": ["q"]}}]}}.get(m["method"])
+        if m["method"] == "tools/call":
+            q = m["params"]["arguments"]["q"]
+            if q == "die": sys.exit(1)
+            r = {"content": [{"type": "text", "text": "Found " + q + " " + os.environ["WHO"] + "\nmore"}]}
+        print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+    """#, p.home.appending(path: "s.py"))
+    try write(#"{"mcpServers":{"n":{"command":"/usr/bin/python3","args":["\#(p.home.path)/s.py"],"env":{"WHO":"${NOBODY:-æ}"}},"old":{"type":"sse","url":"https://x"}},"projects":{"/other":{"mcpServers":{"z":{"command":"z"}}}}}"#, p.home.appending(path: ".claude.json"))
+    let all = Server.all(p, start: "/p")
+    #expect(all.map(\.name) == ["n"])
+    let s = Source(all[0]), tool = try await s.searchTool()
+    #expect(tool.argument == "q")
+    #expect(try await s.search("this", with: tool).first?.title == "Found this æ")
+    await #expect(throws: Problem.self) { try await s.search("die", with: tool) }
+    // It starts again by itself
+    #expect(try await s.search("again", with: tool).count == 1)
+    await s.stop()
+
+    let store = ThreadStore(paths: p)
+    try store.setSource("n", tool)
+    try store.setStart(p.home.path)
+    #expect(store.sources == ["n": tool])
+    try store.setSource("n", nil)
+    #expect(store.sources.isEmpty && store.start == p.home.path)
+}
+
+@Test func findsWhatWasSaid() async throws {
+    let p = try tempHome()
+    defer { try? FileManager.default.removeItem(at: p.home) }
+    var t = thread("Chat", at: 5)
+    t.session = "s"
+    let file = p.transcript(session: "s", folder: t.folder)
+    let first = #"{"type":"user","message":{"content":"How do we round prices in the Café checkout?"}}"# + "\n"
+        + #"{"type":"user","message":{"content":[{"type":"tool_result","content":"secret tool output"}]}}"# + "\n" + #"{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"secret"}]}}"# + "\n"
+    try write(first, file)
+    let talk = Talk()
+    #expect(await talk.search("cafe prices", in: [t], paths: p).count == 1)
+    #expect(await talk.search("secret", in: [t], paths: p).isEmpty)
+    try write(first + #"{"type":"assistant","message":{"content":[{"type":"text","text":"Half up."}]}}"# + "\n" + #"{"type":"assist"#, file)
+    #expect(await talk.search("half up", in: [t], paths: p).first?.line == "Half up.")
+}

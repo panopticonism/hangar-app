@@ -30,6 +30,10 @@ extension AgentState {
     }
 }
 
+extension AppModel.Row {
+    var heading: String { switch self { case .said: "In conversations"; case .found(let f): f.source.prefix(1).uppercased() + f.source.dropFirst(); default: "" } }
+}
+
 extension Thread {
     var color: SwiftUI.Color { ready ? .green : state.color }
     var word: String { ready ? "Ready" : asks ? "Asks" : state.label }
@@ -652,7 +656,16 @@ struct ListView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
-                            if case .offer(let o) = r { row(i, icon: o.icon, title: o.title, thread: nil) }
+                            switch r {
+                            case .offer(let o): row(i, icon: o.icon, title: o.title, thread: nil)
+                            case .said(let t, let line):
+                                if i == 0 || rows[i - 1].heading != r.heading { heading(r.heading) }
+                                row(i, icon: "text.bubble", title: t.title, thread: nil, note: line)
+                            case .found(let f):
+                                if i == 0 || rows[i - 1].heading != r.heading { heading(r.heading) }
+                                row(i, icon: "doc.text", title: f.title, thread: nil, note: f.line)
+                            case .thread: EmptyView()
+                            }
                             if let t = r.thread {
                             if model.newChatTitle == nil, i == 0 || rows[i - 1].thread.map(Search.heading) != Search.heading(t) {
                                 HStack {
@@ -674,6 +687,9 @@ struct ListView: View {
                             row(i, icon: t.kind == .chat ? "bubble.left" : t.kind == .ticket ? "tag" : "eye", title: t.title, thread: t)
                             }
                         }
+                        ForEach(model.troubles.sorted { $0.key < $1.key }, id: \.key) { _, why in
+                            Text(why).font(.system(size: 11.5)).foregroundStyle(Theme.quiet).padding(.horizontal, 12).padding(.top, 10)
+                        }
                         if rows.isEmpty, model.loaded {
                             Text("No chats yet. Type a message to start one.").foregroundStyle(Theme.quiet).padding(12)
                         }
@@ -687,7 +703,9 @@ struct ListView: View {
             }
             Rectangle().fill(Theme.rule).frame(height: 1)
             HStack(spacing: 16) {
-                Hint(key: "⏎", what: "Open")
+                if model.rows.indices.contains(model.highlighted), case .found(let f) = model.rows[model.highlighted] {
+                    if f.url != nil { Hint(key: "⏎", what: "Open"); Hint(key: "⇥", what: "Attach") } else { Hint(key: "⏎", what: "Attach") }
+                } else { Hint(key: "⏎", what: "Open") }
                 Hint(key: "↑↓", what: "Move"); Hint(key: "esc", what: !model.query.isEmpty ? "Clear" : model.sent != nil ? "Remove" : "Hide")
                 Spacer()
                 Hint(key: model.newChatTitle == nil ? "⌘N" : "⌘⏎", what: "New chat"); Hint(key: "⇧⌘N", what: "New ticket"); Hint(key: "⌘P", what: model.pinned ? "Unpin" : "Pin")
@@ -699,7 +717,11 @@ struct ListView: View {
         }
     }
 
-    private func row(_ i: Int, icon: String, title: String, thread: Thread?) -> some View {
+    private func heading(_ s: String) -> some View {
+        Text(s).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.quiet).padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 2)
+    }
+
+    private func row(_ i: Int, icon: String, title: String, thread: Thread?, note: String? = nil) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon).font(.system(size: 13)).foregroundStyle(Theme.quiet).frame(width: 18)
             VStack(alignment: .leading, spacing: 4) {
@@ -711,6 +733,7 @@ struct ListView: View {
                         if thread.hasRepoLines { FactsView(model: model, thread: thread, keys: keys) }
                     }
                 }
+                if let note, !note.isEmpty { Text(note).font(.system(size: 12)).foregroundStyle(Theme.quiet).lineLimit(1) }
                 if let thread {
                     if thread.hasRepoLines { FactsView(model: model, thread: thread, keys: keys, part: .repos).padding(.top, 2) }
                     else { FactsView(model: model, thread: thread, keys: keys) }
@@ -725,7 +748,7 @@ struct ListView: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: thread.map { $0.hasRepoLines ? 38 + $0.repoLinesHeight : 54 } ?? 40)
+        .frame(height: thread.map { $0.hasRepoLines ? 38 + $0.repoLinesHeight : 54 } ?? (note?.isEmpty == false ? 54 : 40))
         .background(RoundedRectangle(cornerRadius: 8).fill(i == model.highlighted ? Theme.selected : .clear))
         .contentShape(Rectangle())
         .onTapGesture { model.openRow(i) }
