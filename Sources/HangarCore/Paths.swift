@@ -15,6 +15,8 @@ public struct Paths: Sendable {
     public var data: URL { home.appending(path: "Library/Application Support/Hangar") }
     public var chats: URL { data.appending(path: "chats") }
     public var reviews: URL { data.appending(path: "reviews") }
+    /// Tickets started before they had a repo, and the branches each Claude made.
+    public var work: URL { data.appending(path: "work") }
     /// What each Claude is doing, from its hooks.
     public var status: URL { data.appending(path: "status") }
     public var prompts: URL { data.appending(path: "prompts") }

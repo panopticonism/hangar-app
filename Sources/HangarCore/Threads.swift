@@ -45,6 +45,9 @@ public struct Thread: Identifiable, Sendable, Equatable {
     public var ready = false
     /// Its pull requests are all merged or closed.
     public var finished = false
+    /// For a ticket without worktrees: the branch to use, and what was typed to start it.
+    public var branch: String?
+    public var about: String?
 
     public var detail: String {
         let repos = Set(worktrees.map(\.repo)).sorted()
@@ -106,6 +109,15 @@ public final class ThreadStore: @unchecked Sendable {
             session.map { self.facts(of: paths.transcript(session: $0, folder: folder), repos: repos) } ?? Facts()
         }
 
+        let work = jsonRecords(Work.self, in: paths.work)
+        let owner = Dictionary(work.flatMap { w in w.branches.map { ($0, w.thread) } }, uniquingKeysWith: { a, _ in a })
+        func real(_ dir: String) -> String { URL(filePath: dir).resolvingSymlinksInPath().path }
+        let reviews = jsonRecords(Review.self, in: paths.reviews), reviewed = Set(reviews.map { real($0.dir) })
+        let known = Set(chats.map { "chat:\($0.id)" })
+        let made = Dictionary(grouping: start.map { Git.worktrees(root: $0) }?.filter { !reviewed.contains(real($0.dir)) } ?? []) { w in
+            owner[w.branch].flatMap { !$0.hasPrefix("chat:") || known.contains($0) ? $0 : nil } ?? Git.ticket(of: w.branch)
+        }.mapValues { $0.sorted { ($0.repo, $0.dir) < ($1.repo, $1.dir) } }
+
         var out: [Thread] = []
         for c in chats {
             guard let folder = c.root ?? start else { continue }
@@ -113,12 +125,11 @@ public final class ThreadStore: @unchecked Sendable {
             let s = session(name, own: c.session, folder: folder)
             let f = facts(s, folder)
             let title = f.title ?? c.title ?? "New chat"
-            out.append(Thread(id: name, kind: .chat, title: title, folder: folder, root: folder, worktrees: [],
+            out.append(Thread(id: name, kind: .chat, title: title, folder: folder, root: folder, worktrees: made[name] ?? [],
                               session: s, state: state(name), pid: running[name],
                               at: Date(timeIntervalSince1970: max(status[name]?.at ?? 0, c.at ?? 0)), checkout: f.checkout, prURL: f.prURL))
         }
 
-        let reviews = jsonRecords(Review.self, in: paths.reviews)
         for r in reviews {
             let s = session(r.id, own: nil, folder: r.root)
             let there = FileManager.default.fileExists(atPath: r.dir)
@@ -129,13 +140,14 @@ public final class ThreadStore: @unchecked Sendable {
         }
 
         if let start {
-            func real(_ dir: String) -> String { URL(filePath: dir).resolvingSymlinksInPath().path }
-            let reviewed = Set(reviews.map { real($0.dir) })
-            for (name, wts) in Dictionary(grouping: Git.worktrees(root: start).filter { !reviewed.contains(real($0.dir)) }, by: { Git.ticket(of: $0.branch) }) {
+            let started = Dictionary(work.filter { $0.started && $0.root == start }.map { ($0.thread, $0) }, uniquingKeysWith: { a, _ in a })
+            for name in Set(made.keys).union(started.keys) where !known.contains(name) {
+                let wts = made[name] ?? [], w = started[name]
                 let s = session(name, own: nil, folder: start)
                 out.append(Thread(id: name, kind: .ticket, title: name, folder: start, root: start,
-                                  worktrees: wts.sorted { $0.repo < $1.repo }, session: s, state: state(name), pid: running[name],
-                                  at: Date(timeIntervalSince1970: status[name]?.at ?? 0), prURL: facts(s, start).prURL))
+                                  worktrees: wts, session: s, state: state(name), pid: running[name],
+                                  at: Date(timeIntervalSince1970: max(status[name]?.at ?? 0, w?.at ?? 0)), prURL: facts(s, start).prURL,
+                                  branch: w?.branch, about: w?.about))
             }
         }
         let labels = labels()
@@ -168,6 +180,17 @@ public final class ThreadStore: @unchecked Sendable {
                       session: nil, state: .stopped, pid: nil, at: Date(timeIntervalSince1970: at))
     }
 
+    /// A ticket without repos: its Claude works out which it needs.
+    public func startTicket(_ t: TicketName, typed: String) throws {
+        guard let start else { return }
+        var w = Work.read(t.name, paths) ?? Work(thread: t.name, root: start)
+        w.started = true
+        w.root = start
+        w.branch = t.isBranch ? t.branch : w.branch
+        w.about = String(typed.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
+        try w.save(paths)
+    }
+
     /// The ticket takes over the chat's conversation and label. The chat's Claude has to have exited.
     public func move(chat t: Thread, to ticket: String) throws {
         let fm = FileManager.default
@@ -181,6 +204,7 @@ public final class ThreadStore: @unchecked Sendable {
         if let l = labels()[t.id] { try setLabel(l, on: ticket); try setLabel(nil, on: t.id) }
         try fm.removeItem(at: paths.chats.appending(path: "\(t.id.dropFirst("chat:".count)).json"))
         try? fm.removeItem(at: paths.status.appending(path: "\(t.id).json"))
+        try? fm.removeItem(at: Work.file(t.id, paths))
     }
 
     // MARK: Transcripts

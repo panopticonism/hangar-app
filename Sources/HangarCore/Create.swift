@@ -11,12 +11,14 @@ public struct TicketName: Sendable, Equatable {
     public var branch: String
     /// Only the ID, so a ticket that's already there keeps its own branch.
     public var isBare: Bool
+    /// Typed as a branch, to be used as it is.
+    public var isBranch: Bool
     /// An ID or a link, rather than any words.
     public var isExact: Bool
 
     public init?(_ typed: String) {
         let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        var exact = true
+        var exact = true, whole = false
         if let m = t.wholeMatch(of: #/https://linear\.app/[^/\s]+/issue/([A-Za-z]+-[0-9]+)(?:/([^/?#\s]*))?\S*/#) {
             branch = Self.slug("\(m.1) \(m.2 ?? "")")
         } else if let m = t.wholeMatch(of: #/https://[^/\s]+/[^/\s]+/[^/\s]+/issues/([0-9]+)(?:[/?#]\S*)?/#) {
@@ -25,10 +27,12 @@ public struct TicketName: Sendable, Equatable {
             guard !t.contains("://") else { return nil }
             exact = t.firstMatch(of: #/^[A-Za-z]+-[0-9]+(?:\s|$)/#) != nil
             // With a slash it's a branch, kept as it is
-            branch = t.contains("/") && !t.contains(where: \.isWhitespace) ? t : Self.slug(t)
+            whole = t.contains("/") && !t.contains(where: \.isWhitespace)
+            branch = whole ? t : Self.slug(t)
         }
         guard !branch.isEmpty, Self.isValid(branch) else { return nil }
         isExact = exact
+        isBranch = whole
         name = Git.ticket(of: branch)
         isBare = branch.caseInsensitiveCompare(name) == .orderedSame
     }

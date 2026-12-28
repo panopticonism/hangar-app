@@ -404,6 +404,7 @@ struct NewTicketView: View {
 
     var body: some View {
         let has = model.ticketHas
+        let undecided = has.isEmpty && model.picked.isEmpty
         VStack(spacing: 0) {
             SearchField(icon: chat == nil ? "tag" : "arrow.triangle.branch", prompt: chat == nil ? "Ticket ID, link, branch or a few words" : "Name the branch: a ticket ID, link or a few words", text: $model.query)
             Rectangle().fill(Theme.rule).frame(height: 1)
@@ -411,7 +412,7 @@ struct NewTicketView: View {
                 if let t = model.ticket {
                     HStack(spacing: 14) {
                         Label(t.name, systemImage: "tag").labelStyle(Tight()).foregroundStyle(Theme.ink)
-                        Label(t.branch, systemImage: "arrow.triangle.branch").labelStyle(Tight())
+                        Label(undecided && !t.isBranch ? "Named when work starts" : t.branch, systemImage: "arrow.triangle.branch").labelStyle(Tight())
                     }
                 } else {
                     Text("For example ABC-123 fix login, or a Linear or GitHub issue link")
@@ -425,7 +426,7 @@ struct NewTicketView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Repos").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.quiet)
+                        Text("Repos, if you already know them").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.quiet)
                             .padding(.horizontal, 12).padding(.vertical, 2)
                         ForEach(Array(model.repos.enumerated()), id: \.element.dir) { i, r in
                             let on = has.contains(r.dir) || model.picked.contains(r.dir)
@@ -453,7 +454,7 @@ struct NewTicketView: View {
             HStack(spacing: 16) {
                 Hint(key: "⏎", what: chat == nil ? "Create" : "Move"); Hint(key: "⇥", what: "Pick repo"); Hint(key: "↑↓", what: "Select"); Hint(key: "esc", what: "Back")
                 Spacer()
-                Text("Makes a git worktree in each.").foregroundStyle(Theme.quiet)
+                Text(undecided ? "Claude finds out which repos it needs, and adds them when you start." : "Makes a git worktree in each.").foregroundStyle(Theme.quiet)
             }
             .font(.system(size: 12))
             .padding(.horizontal, 20)

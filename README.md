@@ -12,7 +12,7 @@ Run several Claude Code sessions at once, from any app. Hangar is a search panel
 - **Labels:** park what you can't finish yet, like *Waiting on someone*. It moves to the bottom until its Claude needs you.
 - **Cleaning up:** tickets and reviews whose pull requests are merged or closed gather under *Done*, and one shortcut deletes them. Anything with unsaved work stays.
 - **Changes in your editor:** side by side in VS Code, VSCodium, Cursor and Windsurf, or as a diff file in others.
-- **Tickets:** type an ID or paste a Linear or GitHub issue, pick the repos, and Hangar makes a branch and worktree in each. A chat can move to a new branch too, and keeps its conversation.
+- **Tickets:** type an ID or paste a Linear or GitHub issue, and either pick the repos, or let Claude find out which it needs. Each gets a branch and worktree. A chat can move to a new branch too, and keeps its conversation.
 - **Reviews:** paste a pull request link. Claude reviews it in a worktree of its own and tells you what it found.
 
 Rather work in your editor? [Hangar for VS Code](https://github.com/panopticonism/hangar-plugin) is the alternative that lives in its sidebar.

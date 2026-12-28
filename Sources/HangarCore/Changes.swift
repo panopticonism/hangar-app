@@ -82,7 +82,6 @@ public struct Removal: Sendable, Equatable {
 
     public static func plan(_ t: Thread, heads: [String: String]) -> Removal {
         if let r = t.review { return Removal(thread: t, losing: losing(r, t, prHead: heads[r.dir])) }
-        guard t.kind == .ticket else { return Removal(thread: t) }
         for w in t.worktrees {
             if let why = unsaved(w, prHead: heads[w.dir]) { return Removal(thread: t, blocked: why) }
         }
@@ -113,7 +112,7 @@ public struct Removal: Sendable, Equatable {
 
     /// Its Claude has to have exited. Returns what went wrong, if anything.
     public func run(paths: Paths, heads: [String: String]) -> String? {
-        if thread.kind == .ticket {
+        if thread.review == nil {
             for w in thread.worktrees {
                 // Checked again: something may have changed while you were asked
                 if let why = Self.unsaved(w, prHead: heads[w.dir]) { return why }
@@ -132,7 +131,7 @@ public struct Removal: Sendable, Equatable {
             _ = Shell.git(r.repoDir, "branch", "-D", "--", r.branch)
         }
         let file = thread.id.replacingOccurrences(of: "/", with: "_") + ".json"
-        var files = [paths.status.appending(path: file)]
+        var files = [paths.status.appending(path: file), Work.file(thread.id, paths)]
         if thread.kind == .chat { files.append(paths.chats.appending(path: "\(thread.id.dropFirst("chat:".count)).json")) }
         if let r = thread.review { files.append(Review.file(r.id, paths)) }
         for f in files where FileManager.default.fileExists(atPath: f.path) {

@@ -32,6 +32,19 @@ public enum Git {
             .filter { var d: ObjCBool = false; return FileManager.default.fileExists(atPath: $0.dir, isDirectory: &d) && d.boolValue && !FileManager.default.fileExists(atPath: $0.dir + "/.git") }
     }
 
+    /// The branches of worktrees made since then, read from git's own files.
+    static func newWorktrees(in root: String, since: Date) -> [String] {
+        let fm = FileManager.default
+        return repos(in: root).flatMap { repo -> [String] in
+            let dir = repo.dir + "/.git/worktrees"
+            return ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).compactMap { name in
+                guard let made = (try? fm.attributesOfItem(atPath: "\(dir)/\(name)"))?[.creationDate] as? Date, made >= since,
+                      let head = try? String(contentsOfFile: "\(dir)/\(name)/HEAD", encoding: .utf8), head.hasPrefix("ref: refs/heads/") else { return nil }
+                return head.dropFirst(16).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+    }
+
     static func worktrees(root: String) -> [Worktree] {
         repos(in: root).flatMap { repo -> [Worktree] in
             // Git keeps a folder per extra worktree here: without any, there's nothing to ask it

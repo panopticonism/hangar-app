@@ -387,3 +387,35 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     let dir = try #require(all[2].worktrees.first).dir
     #expect(Cleanup.plan(all, heads: [dir: head]).removals.map(\.thread.id) == ["A-1", "A-3"])
 }
+
+@Test func worktreesClaudeMakesBelongToItsTicketOrChat() throws {
+    let p = try tempHome(), root = p.home.appending(path: "projects").path
+    try sh("for r in api web; do git init -q -b main \"\(root)/$r\"; cd \"\(root)/$r\"; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x; done")
+    let store = ThreadStore(paths: p); try store.setStart(root)
+    try store.startTicket(try #require(TicketName("ABC-1 checkout")), typed: "ABC-1 checkout")
+    let chat = try store.newChat(root: root, title: "Hello")
+    func threads() -> [String: HangarCore.Thread] { Dictionary(uniqueKeysWithValues: store.threads(running: [:]).map { ($0.id, $0) }) }
+    #expect(threads()["ABC-1"]?.worktrees.isEmpty == true)
+    #expect(Launch.prompt(try #require(threads()["ABC-1"])).contains("ABC-1 checkout"))
+
+    func run(_ command: String, as id: String, output: String = "") throws {
+        Hook.record("working", thread: id, input: Data(#"{"hook_event_name":"PreToolUse"}"#.utf8), paths: p)
+        try sh("cd '\(root)'; " + command)
+        let input: [String: Any] = ["hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": ["command": command], "tool_response": ["stdout": "", "stderr": output]]
+        Hook.record("working", thread: id, input: try JSONSerialization.data(withJSONObject: input), paths: p)
+    }
+    // Not named after the ticket
+    try run("for r in api web; do git -C $r worktree add -q -b feat/new-checkout ../$r.worktrees/c; done", as: "ABC-1")
+    #expect(threads()["ABC-1"]?.worktrees.map(\.repo) == ["api", "web"])
+    try run("git -C api worktree add -q -b fix/xyz-9-slow ../api.worktrees/s", as: chat.id)
+    #expect(threads()[chat.id]?.worktrees.map(\.branch) == ["fix/xyz-9-slow"])
+    // Only looking at it doesn't move it
+    try run("git -C api worktree list; echo worktree add", as: "ABC-1", output: "fix/xyz-9-slow")
+    #expect(Set(threads().keys) == ["ABC-1", chat.id])
+    #expect(!Work.mentions("fix/xyz-9-slower", "fix/xyz-9-slow"))
+
+    let t = try #require(threads()[chat.id])
+    #expect(Removal.plan(t, heads: [:]).run(paths: p, heads: [:]) == nil)
+    #expect(Set(threads().keys) == ["ABC-1"])
+    #expect(!FileManager.default.fileExists(atPath: root + "/api.worktrees/s"))
+}

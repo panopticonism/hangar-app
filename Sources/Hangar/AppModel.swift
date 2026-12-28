@@ -307,7 +307,7 @@ final class AppModel {
     func changes(of t: Thread) -> Int { t.places.reduce(0) { $0 + (changed[$1.dir] ?? 0) } }
 
     func actions(for t: Thread) -> [Action] {
-        (t.kind == .chat && t.folder == start ? [.ticket] : []) + (t.places.isEmpty ? [] : [.changes]) + pullRequests(of: t).map(Action.pullRequest) + issues(of: t).map(Action.issue) + [.folder, .label, .delete]
+        (t.kind == .chat && t.folder == start && t.worktrees.isEmpty ? [.ticket] : []) + (t.places.isEmpty ? [] : [.changes]) + pullRequests(of: t).map(Action.pullRequest) + issues(of: t).map(Action.issue) + [.folder, .label, .delete]
     }
 
     /// Asks git and GitHub about what's listed. Open pull requests are looked at every minute or so while
@@ -538,7 +538,7 @@ final class AppModel {
         guard case .newTicket(let chat) = screen, busy == nil else { return }
         guard let ticket else { problem = "Type a ticket ID, a few words, or a branch."; return }
         let has = ticketHas, new = repos.filter { picked.contains($0.dir) && !has.contains($0.dir) }
-        guard !(has.isEmpty && new.isEmpty) else { problem = "Pick at least one repo with ⇥."; return }
+        let typed = query, undecided = has.isEmpty && new.isEmpty
         if chat != nil, let there = thread(ticket.name), there.session != nil || there.pid != nil {
             problem = "\(ticket.name) already has a conversation of its own."
             return
@@ -546,21 +546,24 @@ final class AppModel {
         busy = "Making \(ticket.name)"
         Task {
             defer { busy = nil }
+            if undecided {
+                do { try store.startTicket(ticket, typed: typed) } catch { problem = "Couldn't save the ticket: \(error.localizedDescription)"; return }
+            }
             if let p = await Task.detached(operation: { Create.ticket(branch: ticket.branch, in: new) }).value { problem = p.text; return }
             if let chat {
-                guard await stop(chat) else { problem = "Its Claude didn't stop, so it's still a chat. The worktrees are made."; await load(); return }
+                guard await stop(chat) else { problem = "Its Claude didn't stop, so it's still a chat. \(ticket.name) is made."; await load(); return }
                 await load()
                 do {
                     guard let t = thread(chat) else { throw Problem(text: "") }
                     try store.move(chat: t, to: ticket.name)
-                } catch { problem = "Couldn't move the conversation, so it's still a chat. The worktrees are made."; return }
+                } catch { problem = "Couldn't move the conversation, so it's still a chat. \(ticket.name) is made."; return }
                 sessions[chat] = nil
                 if lastConversation == chat { lastConversation = nil }
             }
             await load()
             let here = isNamingTicket
             if here { show(.list) }
-            guard let t = thread(ticket.name) else { problem = "The worktrees are made, but \(ticket.name) isn't listed yet."; return }
+            guard let t = thread(ticket.name) else { problem = "\(ticket.name) is made, but isn't listed yet."; return }
             if here { open(t.id) } else if sessions[t.id]?.running != true, t.pid == nil { start(t, showing: false) }
         }
     }

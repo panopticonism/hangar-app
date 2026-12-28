@@ -60,9 +60,25 @@ public struct Launch: Sendable {
         case .chat:
             facts["folder"] = t.folder
             lines.append("This is a chat in the `folder` below, not tied to a ticket or branch. Don't create branches or worktrees on your own: if the work needs its own branch or several repos, say so and ask the user to move the chat to a new branch first (⌘B in Hangar), which keeps this conversation.")
-            lines.append("If the user wants a branch, never switch a repo's own checkout to it: create it as a worktree with \(add), and do the editing there. Include the ticket ID in the branch name if there is one: Hangar lists the worktree as a ticket by it.")
+            if !t.worktrees.isEmpty {
+                facts["worktrees"] = t.worktrees.map { ["repo": $0.repo, "dir": $0.dir, "branch": $0.branch] }
+                lines.append("The chat already has the `worktrees` below: do any editing for them there, not in the repos' own checkouts.")
+            }
+            lines.append("If the user wants a branch, never switch a repo's own checkout to it: create it as a worktree with \(add), and do the editing there. Include the ticket ID in the branch name if there is one. Hangar shows the worktree under this chat.")
         case .ticket:
             facts["ticket"] = t.id
+            guard !t.worktrees.isEmpty else {
+                facts["root"] = t.root
+                facts["startedAs"] = t.about
+                facts["branch"] = t.branch
+                lines.append("This session is for the `ticket` below. It has no worktrees yet: nobody knows which repos it touches. Work it out from the `root` with the user (read the repos to explore, but don't edit their own checkouts).")
+                lines.append((t.branch == nil
+                    ? "Once it's clear what it touches and the user is ready to start, pick one branch name that follows the repo's conventions and includes the ticket ID. For each repo the change needs, fetch, then create a worktree on it with \(add); use the same branch in every repo"
+                    : "Once the user is ready to start, for each repo the change needs, fetch, then create a worktree on exactly the `branch` below with \(add)")
+                    + ", start it from the remote's default branch, and do all editing in those worktrees. Hangar shows them under this ticket.")
+                lines.append("If the `root` has its own instructions or scripts for getting repos or making worktrees, follow those instead. If a repo it needs isn't among the `repos`, it isn't on this Mac: ask the user before cloning it, and clone it inside the `root`, where Hangar can find it.")
+                break
+            }
             facts["worktrees"] = t.worktrees.map { ["repo": $0.repo, "dir": $0.dir, "branch": $0.branch] }
             lines.append("This session is for the `ticket` below. Do all reading and editing for it in its `worktrees`, not in the repos' own checkouts.")
             lines.append("If it needs another of the `repos`, create a worktree for it on the same branch as its worktrees with \(add).")

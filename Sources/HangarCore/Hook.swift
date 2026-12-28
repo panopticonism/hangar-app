@@ -16,6 +16,15 @@ public enum Hook {
 
     struct Input: Decodable { var session_id: String?, notification_type: String?, message: String? }
 
+    /// A shell command that has run, and what it printed.
+    private static func finishedCommand(_ input: Data) -> (String, String)? {
+        guard let j = try? JSONSerialization.jsonObject(with: input) as? [String: Any], j["hook_event_name"] as? String == "PostToolUse",
+              let command = (j["tool_input"] as? [String: Any])?["command"] as? String else { return nil }
+        let r = j["tool_response"]
+        let parts = (r as? [String: Any]).map { [$0["stdout"], $0["stderr"]].compactMap { $0 as? String } } ?? [r as? String].compactMap { $0 }
+        return (command, parts.joined(separator: "\n"))
+    }
+
     /// Saves what a Claude is doing, from the hook's input.
     public static func record(_ state: String, thread: String, input: Data, paths: Paths) {
         guard events.values.contains(state) else { return }
@@ -24,7 +33,11 @@ public enum Hook {
         if state == "needs-input", ["idle_prompt", "auth_success"].contains(i?.notification_type)
             || i?.notification_type == nil && i?.message?.localizedCaseInsensitiveContains("waiting for your input") == true { return }
         let file = paths.status.appending(path: thread.replacingOccurrences(of: "/", with: "_") + ".json")
-        let known = (try? JSONDecoder().decode(StatusRecord.self, from: Data(contentsOf: file)))?.session ?? ""
+        let last = try? JSONDecoder().decode(StatusRecord.self, from: Data(contentsOf: file))
+        let known = last?.session ?? ""
+        if let (command, output) = finishedCommand(input) {
+            Work.claim(for: thread, command: command, output: output, since: Date(timeIntervalSince1970: (last?.at ?? Date().timeIntervalSince1970) - 1), paths: paths)
+        }
         let session = i?.session_id ?? ""
         // After /clear or a resume, the old session's end can come after the new one's start
         if state == "ended", !session.isEmpty, !known.isEmpty, session != known { return }
