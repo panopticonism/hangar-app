@@ -6,6 +6,8 @@ public struct Sent: Sendable, Equatable {
     public var what: What
     /// The app it's from, when that's known.
     public var app: String?
+    /// When it was copied, when that's known.
+    public var copied: Date?
 
     public init?(text: String, app: String? = nil) {
         // Control characters would be keys in a terminal
@@ -53,6 +55,13 @@ public struct Sent: Sendable, Equatable {
         return app.map { "\(much) from \($0)" } ?? much
     }
 
+    /// "copied 12 min ago", for one that may not be what you meant.
+    public func age(now: Date = Date()) -> String? {
+        guard let copied else { return nil }
+        let m = Int(now.timeIntervalSince(copied)) / 60
+        return m < 1 ? nil : m < 60 ? "copied \(m) min ago" : "copied \(m / 60) h ago"
+    }
+
     /// As a message, after what you say about it.
     public func message(with words: String = "") -> String {
         let from = app.map { " in \($0)" } ?? ""
@@ -77,7 +86,9 @@ public struct Sent: Sendable, Equatable {
     /// Text too long for a message goes in a file.
     public func fitted(_ paths: Paths) -> Sent {
         guard case .text(let s) = what, s.utf8.count > 60_000, let file = try? Self.save(Data(s.utf8), as: "txt", paths) else { return self }
-        return Sent(what: .files([file]), app: app)
+        var out = Sent(what: .files([file]), app: app)
+        out.copied = copied
+        return out
     }
 
     public static func save(_ data: Data, as type: String, _ paths: Paths) throws -> String {

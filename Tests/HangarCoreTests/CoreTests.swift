@@ -600,3 +600,10 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     try write(first + #"{"type":"assistant","message":{"content":[{"type":"text","text":"Half up."}]}}"# + "\n" + #"{"type":"assist"#, file)
     #expect(await talk.search("half up", in: [t], paths: p).first?.line == "Half up.")
 }
+
+@Test func saysHowOldACopyIs() {
+    var s = Sent(text: "x", app: "Slack")!
+    #expect(s.age() == nil)
+    s.copied = Date(timeIntervalSince1970: 0)
+    #expect(s.age(now: Date(timeIntervalSince1970: 50)) == nil && s.age(now: Date(timeIntervalSince1970: 750)) == "copied 12 min ago" && s.age(now: Date(timeIntervalSince1970: 7300)) == "copied 2 h ago")
+}

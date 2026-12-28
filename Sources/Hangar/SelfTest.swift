@@ -30,8 +30,9 @@ enum SelfTest {
                 case "query": model.query = arg
                 case "send": if let s = Sent(text: (try? String(contentsOfFile: arg, encoding: .utf8)) ?? "", app: "Slack") { model.receive(s) }
                 case "copy": board.clearContents(); if let i = NSImage(contentsOfFile: arg) { board.writeObjects([i]) } else { board.setString(arg, forType: .string) }
+                case "nocopy": board.clearContents()
                 case "secret": board.declareTypes([.string, .init("org.nspasteboard.ConcealedType")], owner: nil); board.setString(arg, forType: .string)
-                case "open": copied(board); print(arg, "sent:", model.sent?.title ?? "-", "|", model.sent?.summary ?? "-", "| query:", model.query, "| both keys ok:", !HotKey.failed && !HotKey.sendFailed)
+                case "open": copied(board); print(arg, "sent:", model.sent?.title ?? "-", "|", model.sent?.summary ?? "-", "| query:", model.query, "| says:", model.problem ?? "-", "| both keys ok:", !HotKey.failed && !HotKey.sendFailed)
                 case "source": model.toggleSource(arg)
                 case "searchable": print("searchable:", model.searchable)
                 case "clip":

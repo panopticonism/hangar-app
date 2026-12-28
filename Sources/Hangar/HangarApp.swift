@@ -52,6 +52,9 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         HotKey.onPress = { [weak self] in self?.panel.toggle() }
         HotKey.onSend = { [weak self] in self?.openWithCopy(.general) }
         HotKey.register()
+        let timer = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.watchCopies(.general) } }
+        timer.tolerance = 0.2
+        RunLoop.main.add(timer, forMode: .common)
         lastApp = NSWorkspace.shared.frontmostApplication
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
             let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
@@ -67,16 +70,25 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #endif
     }
 
-    private var lastCopy: Int?
+    /// The last copy, and the app that was in front then. Looks only at how many copies there have been, not at what they are.
+    private var copy: (count: Int, app: String?, at: Date?) = (NSPasteboard.general.changeCount, nil, nil)
 
-    /// Brings what you last copied, unless it already did.
-    func openWithCopy(_ pb: NSPasteboard) {
+    private func watchCopies(_ pb: NSPasteboard) {
+        guard pb.changeCount != copy.count else { return }
         let app = NSWorkspace.shared.frontmostApplication
+        copy = (pb.changeCount, app == .current ? nil : app?.localizedName, Date())
+    }
+
+    /// Brings what you last copied, or says why it can't.
+    func openWithCopy(_ pb: NSPasteboard) {
+        watchCopies(pb)
         // Password managers mark what they copy
         let secret = pb.types?.contains { ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"].contains($0.rawValue) } == true
-        if pb.changeCount != lastCopy, !secret, let s = Sent(pb, app: app == .current ? nil : app?.localizedName, paths: .current) { model.receive(s) }
-        lastCopy = pb.changeCount
+        var s = secret ? nil : Sent(pb, app: copy.app, paths: .current)
+        s?.copied = copy.at
+        if let s { model.receive(s) }
         panel.show()
+        if s == nil { model.problem = secret ? "The app you copied from marked that as private, so it wasn't taken along." : "Nothing to take along. Copy something first (⌘C), then press \(HotKey.sendLabel)." }
     }
 
     /// "Send to Hangar" in every app's Services menu: see Info.plist.

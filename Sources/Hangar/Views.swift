@@ -435,7 +435,7 @@ struct SentView: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(sent.title).font(.system(size: 12, design: .monospaced)).lineLimit(1)
-                    Text(note.map { "\(sent.summary). \($0)" } ?? sent.summary).font(.system(size: 11.5)).foregroundStyle(Theme.quiet).lineLimit(1)
+                    Text(note.map { "\(sent.summary). \($0)" } ?? [sent.summary, sent.age()].compactMap { $0 }.joined(separator: ", ")).font(.system(size: 11.5)).foregroundStyle(Theme.quiet).lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 Button(action: drop) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.quiet).frame(width: 24, height: 24).contentShape(Rectangle()) }
