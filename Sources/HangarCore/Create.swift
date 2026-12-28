@@ -37,6 +37,26 @@ public struct TicketName: Sendable, Equatable {
         isBare = branch.caseInsensitiveCompare(name) == .orderedSame
     }
 
+    /// What a branch says besides its ticket: feat/abc-1-fix-login → "Fix login".
+    static func words(in branch: String, ticket: String) -> String? {
+        var s = String(branch.split(separator: "/").last ?? "")
+        guard s.caseInsensitiveCompare(ticket) != .orderedSame else { return nil }
+        if let r = s.range(of: ticket, options: .caseInsensitive) { s.removeSubrange(s.startIndex..<r.upperBound) }
+        return sentence(s.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " "))
+    }
+
+    /// The same of what was typed to start it.
+    static func words(typed: String, ticket: String) -> String? {
+        guard !typed.contains("://"), typed.contains(where: \.isWhitespace) else { return TicketName(typed).flatMap { words(in: $0.branch, ticket: ticket) } }
+        guard let r = typed.range(of: ticket, options: [.caseInsensitive, .anchored]) else { return nil }
+        return sentence(String(typed[r.upperBound...]))
+    }
+
+    private static func sentence(_ s: String) -> String? {
+        let t = s.trimmingCharacters(in: CharacterSet(charactersIn: " :-–\n\t"))
+        return t.isEmpty ? nil : t.prefix(1).uppercased() + t.dropFirst()
+    }
+
     private static func isValid(_ b: String) -> Bool {
         // What git allows, and nothing it would read as an option
         b.wholeMatch(of: #/[\p{L}\p{N}_][^\s~^:?*\[\\\p{Cc}]*/#) != nil && !b.contains("..") && !b.contains("@{") && !b.contains("//")

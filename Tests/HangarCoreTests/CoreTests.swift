@@ -419,3 +419,23 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     #expect(Set(threads().keys) == ["ABC-1"])
     #expect(!FileManager.default.fileExists(atPath: root + "/api.worktrees/s"))
 }
+
+@Test func ticketsHaveNames() throws {
+    #expect(TicketName.words(in: "feat/ABC-1-fix-login", ticket: "ABC-1") == "Fix login")
+    #expect(TicketName.words(in: "abc-1", ticket: "ABC-1") == nil)
+    #expect(TicketName.words(in: "feat/onboarding", ticket: "onboarding") == nil)
+    #expect(TicketName.words(typed: "ABC-1: friendlier Greeting", ticket: "ABC-1") == "Friendlier Greeting")
+    #expect(TicketName.words(typed: "https://linear.app/acme/issue/ABC-9/fix-it", ticket: "ABC-9") == "Fix it")
+
+    let p = try tempHome(), store = ThreadStore(paths: p)
+    try store.setStart(p.home.path)
+    try store.startTicket(try #require(TicketName("ABC-1 checkout")), typed: "ABC-1 checkout")
+    let chat = try store.newChat(root: p.home.path, title: "Hello")
+    func titles() -> Set<String> { Set(store.threads(running: [:]).map(\.title)) }
+    #expect(titles() == ["ABC-1 · Checkout", "Hello"])
+    try store.setName("Pay faster", on: "ABC-1"); try store.setName("Mine", on: chat.id)
+    #expect(titles() == ["ABC-1 · Pay faster", "Mine"])
+    #expect(Search.results(store.threads(running: [:]), query: "faster").map(\.id) == ["ABC-1"])
+    try store.setName(nil, on: "ABC-1"); try store.setName(nil, on: chat.id)
+    #expect(titles() == ["ABC-1 · Checkout", "Hello"])
+}

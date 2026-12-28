@@ -167,6 +167,16 @@ final class PanelController: NSObject, NSWindowDelegate {
                 if mods == .command, !["a", "c", "v", "x", "z", "q", "w"].contains(e.charactersIgnoringModifiers), key != kVK_Delete { return true }
             }
         }
+        if case .name = model.screen {
+            if (panel.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return false }
+            switch key {
+            case kVK_Escape: model.goBack(); return true
+            case kVK_Return, kVK_ANSI_KeypadEnter: model.saveName(); return true
+            case kVK_Tab: return true
+            default:
+                if mods.contains(.command), !["a", "c", "v", "x", "z", "q", "w"].contains(e.charactersIgnoringModifiers), key != kVK_Delete { return true }
+            }
+        }
         if case .newTicket = model.screen {
             if (panel.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return false }
             switch key {
@@ -179,10 +189,10 @@ final class PanelController: NSObject, NSWindowDelegate {
                 if mods.contains(.command), !["a", "c", "v", "x", "z", "q", "w"].contains(e.charactersIgnoringModifiers), key != kVK_Delete { return true }
             }
         }
-        let labelling = switch model.screen { case .label, .newTicket: true; default: false }
+        let labelling = switch model.screen { case .label, .name, .newTicket: true; default: false }
         if mods == .command, !(labelling && key == kVK_Delete) {
             if key == kVK_Delete { return model.act(shortcut: "⌘⌫") }
-            if let c = e.charactersIgnoringModifiers?.uppercased(), ["B", "D", "G", "T", "O", "L"].contains(c) { _ = model.act(shortcut: "⌘\(c)"); return true }
+            if let c = e.charactersIgnoringModifiers?.uppercased(), ["B", "D", "G", "T", "O", "R", "L"].contains(c) { _ = model.act(shortcut: "⌘\(c)"); return true }
             switch e.charactersIgnoringModifiers {
             case "k": model.toggleSearch(); return true
             case "n": model.newChat(); return true
@@ -217,7 +227,7 @@ final class PanelController: NSObject, NSWindowDelegate {
                 return true
             default: return false
             }
-        case .label, .newTicket: return false
+        case .label, .name, .newTicket: return false
         case .elsewhere(let t, let app):
             switch key {
             case kVK_Escape: model.show(.list); return true

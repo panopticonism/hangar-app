@@ -24,6 +24,8 @@ public struct Thread: Identifiable, Sendable, Equatable {
     public var id: String
     public var kind: Kind
     public var title: String
+    /// What a ticket is called besides its ID; for the others, the title.
+    public var name: String?
     /// Where its Claude runs.
     public var folder: String
     public var root: String
@@ -144,18 +146,37 @@ public final class ThreadStore: @unchecked Sendable {
             for name in Set(made.keys).union(started.keys) where !known.contains(name) {
                 let wts = made[name] ?? [], w = started[name]
                 let s = session(name, own: nil, folder: start)
-                out.append(Thread(id: name, kind: .ticket, title: name, folder: start, root: start,
+                let f = facts(s, start)
+                let about = w?.about.flatMap { TicketName.words(typed: $0, ticket: name) } ?? f.title
+                    ?? wts.first.flatMap { TicketName.words(in: $0.branch, ticket: name) }
+                out.append(Thread(id: name, kind: .ticket, title: name, name: about, folder: start, root: start,
                                   worktrees: wts, session: s, state: state(name), pid: running[name],
-                                  at: Date(timeIntervalSince1970: max(status[name]?.at ?? 0, w?.at ?? 0)), prURL: facts(s, start).prURL,
+                                  at: Date(timeIntervalSince1970: max(status[name]?.at ?? 0, w?.at ?? 0)), prURL: f.prURL,
                                   branch: w?.branch, about: w?.about))
             }
         }
-        let labels = labels()
+        let labels = labels(), names = names()
         for i in out.indices {
+            if let n = names[out[i].id] { out[i].name = n }
+            if out[i].kind == .ticket { if let n = out[i].name { out[i].title = "\(out[i].id) · \(n)" } }
+            else { out[i].title = out[i].name ?? out[i].title; out[i].name = out[i].title }
             out[i].label = labels[out[i].id]
             out[i].ready = out[i].pid != nil && status[out[i].id]?.state == "done"
         }
         return out
+    }
+
+    /// Your own names, by chat, ticket or review.
+    public func names() -> [String: String] {
+        (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: paths.names))) ?? [:]
+    }
+
+    /// Without a name it's called what it would be by itself.
+    public func setName(_ name: String?, on id: String) throws {
+        var all = names()
+        all[id] = name
+        try FileManager.default.createDirectory(at: paths.data, withIntermediateDirectories: true)
+        try JSONEncoder().encode(all).write(to: paths.names, options: .atomic)
     }
 
     /// Label by chat or ticket.
@@ -201,6 +222,7 @@ public final class ThreadStore: @unchecked Sendable {
             try JSONSerialization.data(withJSONObject: value)
                 .write(to: paths.status.appending(path: ticket.replacingOccurrences(of: "/", with: "_") + ".json"), options: .atomic)
         }
+        if let n = names()[t.id] { try setName(n, on: ticket); try setName(nil, on: t.id) }
         if let l = labels()[t.id] { try setLabel(l, on: ticket); try setLabel(nil, on: t.id) }
         try fm.removeItem(at: paths.chats.appending(path: "\(t.id.dropFirst("chat:".count)).json"))
         try? fm.removeItem(at: paths.status.appending(path: "\(t.id).json"))

@@ -7,7 +7,7 @@ typealias Thread = HangarCore.Thread
 
 /// Something you can do with a chat or ticket, besides opening it.
 enum Action: Identifiable, Equatable {
-    case ticket, changes, pullRequest(PullRequest), issue(Issue), folder, label, delete
+    case ticket, changes, pullRequest(PullRequest), issue(Issue), folder, name, label, delete
 
     var id: String { title }
     var title: String {
@@ -17,6 +17,7 @@ enum Action: Identifiable, Equatable {
         case .pullRequest(let p): "Open pull request #\(p.number)"
         case .issue(let i): i.label.hasPrefix("#") ? "Open issue \(i.label)" : "Open \(i.label) in Linear"
         case .folder: "Open folder in \(Editor.current?.name ?? "editor")"
+        case .name: "Rename"
         case .label: "Label"
         case .delete: "Delete"
         }
@@ -28,6 +29,7 @@ enum Action: Identifiable, Equatable {
         case .pullRequest: "arrow.triangle.pull"
         case .issue: "tag"
         case .folder: "folder"
+        case .name: "pencil"
         case .label: "bookmark"
         case .delete: "trash"
         }
@@ -36,7 +38,7 @@ enum Action: Identifiable, Equatable {
     var hasButton: Bool { switch self { case .pullRequest, .issue: false; default: true } }
     /// With ⌘. A second pull request or issue is with ⇧ too.
     var key: String {
-        switch self { case .ticket: "B"; case .changes: "D"; case .pullRequest: "G"; case .issue: "T"; case .folder: "O"; case .label: "L"; case .delete: "⌫" }
+        switch self { case .ticket: "B"; case .changes: "D"; case .pullRequest: "G"; case .issue: "T"; case .folder: "O"; case .name: "R"; case .label: "L"; case .delete: "⌫" }
     }
 }
 
@@ -90,6 +92,8 @@ final class AppModel {
         case elsewhere(Thread, app: URL?)
         /// Choosing a label for a chat or ticket.
         case label(String)
+        /// Giving it a name of your own.
+        case name(String)
         /// Naming a ticket and picking its repos, for a new conversation or a chat's.
         case newTicket(chat: String?)
     }
@@ -307,7 +311,7 @@ final class AppModel {
     func changes(of t: Thread) -> Int { t.places.reduce(0) { $0 + (changed[$1.dir] ?? 0) } }
 
     func actions(for t: Thread) -> [Action] {
-        (t.kind == .chat && t.folder == start && t.worktrees.isEmpty ? [.ticket] : []) + (t.places.isEmpty ? [] : [.changes]) + pullRequests(of: t).map(Action.pullRequest) + issues(of: t).map(Action.issue) + [.folder, .label, .delete]
+        (t.kind == .chat && t.folder == start && t.worktrees.isEmpty ? [.ticket] : []) + (t.places.isEmpty ? [] : [.changes]) + pullRequests(of: t).map(Action.pullRequest) + issues(of: t).map(Action.issue) + [.folder, .name, .label, .delete]
     }
 
     /// Asks git and GitHub about what's listed. Open pull requests are looked at every minute or so while
@@ -368,7 +372,7 @@ final class AppModel {
     /// The chat or ticket the shortcuts are about: the one on screen, or the highlighted row.
     var current: Thread? {
         switch screen {
-        case .conversation(let id), .label(let id): thread(id)
+        case .conversation(let id), .label(let id), .name(let id): thread(id)
         case .elsewhere(let t, _): t
         case .newTicket: nil
         case .list: results.indices.contains(highlighted) ? results[highlighted] : nil
@@ -393,6 +397,7 @@ final class AppModel {
         case .changes: openChanges(t)
         case .ticket: nameTicket(from: t)
         case .label: chooseLabel(t)
+        case .name: rename(t)
         case .delete: askToDelete(t)
         }
     }
@@ -481,11 +486,31 @@ final class AppModel {
 
     /// From choosing a label or naming a ticket.
     func goBack() {
-        switch screen { case .label, .newTicket: break; default: return }
+        switch screen { case .label, .name, .newTicket: break; default: return }
         screen = before.screen
         query = before.query
         highlighted = min(before.row, max(0, rowCount - 1))
         onScreen()
+    }
+
+    // MARK: Names
+
+    private func rename(_ t: Thread) {
+        before = (screen, query, highlighted)
+        screen = .name(t.id)
+        query = t.name ?? ""
+        onScreen()
+    }
+
+    /// Without one, it goes back to what it's called by itself.
+    func saveName() {
+        guard case .name(let id) = screen else { return }
+        let typed = query.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if typed != thread(id)?.name ?? "" {
+            do { try store.setName(typed.isEmpty ? nil : String(typed.prefix(100)), on: id) } catch { problem = "Couldn't save the name: \(error.localizedDescription)" }
+        }
+        goBack()
+        refresh()
     }
 
     // MARK: New tickets
@@ -691,6 +716,7 @@ final class AppModel {
         if current?.id == id, screen != .list { show(.list) }
         if let failed = await Task.detached(operation: { r.run(paths: paths, heads: heads) }).value { return failed }
         try? store.setLabel(nil, on: id)
+        try? store.setName(nil, on: id)
         threads.removeAll { $0.id == id }
         highlighted = min(highlighted, max(0, rowCount - 1))
         return nil

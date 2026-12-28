@@ -21,6 +21,7 @@ public struct Paths: Sendable {
     public var status: URL { data.appending(path: "status") }
     public var prompts: URL { data.appending(path: "prompts") }
     public var changes: URL { data.appending(path: "changes") }
+    public var names: URL { data.appending(path: "names.json") }
     public var labels: URL { data.appending(path: "labels.json") }
     public var settings: URL { data.appending(path: "settings.json") }
 

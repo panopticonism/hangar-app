@@ -49,6 +49,7 @@ struct RootView: View {
             case .conversation(let id):
                 if let s = model.sessions[id] { ConversationView(model: model, session: s, pin: pin) }
             case .label(let id): if let t = model.thread(id) { LabelView(model: model, thread: t) }
+            case .name(let id): if let t = model.thread(id) { NameView(model: model, thread: t) }
             case .newTicket(let chat): NewTicketView(model: model, chat: chat.flatMap(model.thread))
             case .elsewhere(let t, let app): ElsewhereView(model: model, thread: t, app: app)
             }
@@ -397,6 +398,33 @@ struct LabelView: View {
     }
 }
 
+struct NameView: View {
+    @Bindable var model: AppModel
+    let thread: Thread
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SearchField(icon: "pencil", prompt: "Name", text: $model.query)
+            Rectangle().fill(Theme.rule).frame(height: 1)
+            VStack(alignment: .leading, spacing: 8) {
+                let typed = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
+                Text(typed.isEmpty ? "Named automatically" : thread.kind == .ticket ? "\(thread.id) · \(typed)" : typed)
+                    .font(.system(size: 14)).lineLimit(1)
+                Text(thread.kind == .ticket ? "The ticket ID stays in front. Leave it empty to have it named for you." : "Leave it empty to have it named for you.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.quiet)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+            Spacer()
+            Rectangle().fill(Theme.rule).frame(height: 1)
+            HStack(spacing: 16) { Hint(key: "⏎", what: "Save"); Hint(key: "esc", what: "Back"); Spacer() }
+                .font(.system(size: 12))
+                .padding(.horizontal, 20)
+                .frame(height: 34)
+        }
+    }
+}
+
 struct NewTicketView: View {
     @Bindable var model: AppModel
     /// The chat it's made from.
@@ -588,7 +616,7 @@ struct ListView: View {
             if let thread {
                 // Lined up on the right, whether or not there's a repo with changes to open
                 ActionButtons(model: model, thread: thread, prominent: i == model.highlighted, inList: true)
-                    .frame(width: 178, alignment: .trailing)
+                    .frame(width: 214, alignment: .trailing)
             }
         }
         .padding(.horizontal, 12)
