@@ -24,6 +24,11 @@ enum SelfTest {
                 case "states": print("states:", model.threads.map { "\($0.title): \($0.state)" }, "start:", model.start ?? "-")
                 case "query": model.query = arg
                 case "delete": press(panel, code: 51, chars: "\u{7f}", mods: .command)
+                case "menu":
+                    let at = NSPoint(x: 200, y: panel.frame.height - 116)
+                    for t in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+                        if let e = NSEvent.mouseEvent(with: t, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.postEvent(e, atStart: false) }
+                    }
                 case "cleanup": press(panel, code: 51, chars: "\u{7f}", mods: [.command, .shift])
                 case "rows": for t in model.results { print("-", t.title, "|", t.detail, "|", model.actions(for: t).map(\.title), "| changed", model.changes(of: t), "|", model.pullRequests(of: t).map { "\($0.number) \($0.state) \($0.checks)" }) }
                 case "iconclick": statusItem.button?.performClick(nil)

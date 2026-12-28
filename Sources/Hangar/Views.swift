@@ -305,7 +305,7 @@ struct ConfirmView: View {
     }
 
     private func message(_ c: Cleanup) -> String {
-        func list(_ all: [String]) -> String { all.prefix(8).map { "• \($0)" }.joined(separator: "\n") + (all.count > 8 ? "\n…and \(all.count - 8) more" : "") }
+        func list(_ all: [String]) -> String { all.prefix(8).map { "• \($0)" }.joined(separator: "\n") + (all.count > 8 ? "\nand \(all.count - 8) more" : "") }
         var parts: [String] = []
         if !c.removals.isEmpty {
             parts.append(list(c.removals.map(\.thread.title)))
@@ -320,7 +320,7 @@ struct ConfirmView: View {
         if let why = removal.blocked { return why + " Commit and push, or discard it, first." }
         if let r = t.review {
             let lost = removal.losing
-            let list = lost.prefix(6).map { "• \($0)" }.joined(separator: "\n") + (lost.count > 6 ? "\n…and \(lost.count - 6) more" : "")
+            let list = lost.prefix(6).map { "• \($0)" }.joined(separator: "\n") + (lost.count > 6 ? "\nand \(lost.count - 6) more" : "")
             return "This deletes its worktree and the local branch \(r.branch). The pull request itself isn't touched."
                 + (lost.isEmpty ? "" : "\n\nLost with the worktree:\n\(list)")
         }
@@ -405,7 +405,7 @@ struct NewTicketView: View {
     var body: some View {
         let has = model.ticketHas
         VStack(spacing: 0) {
-            SearchField(icon: "tag", prompt: "Ticket ID, link, branch or a few words", text: $model.query)
+            SearchField(icon: chat == nil ? "tag" : "arrow.triangle.branch", prompt: chat == nil ? "Ticket ID, link, branch or a few words" : "Name the branch: a ticket ID, link or a few words", text: $model.query)
             Rectangle().fill(Theme.rule).frame(height: 1)
             VStack(alignment: .leading, spacing: 5) {
                 if let t = model.ticket {
@@ -416,7 +416,7 @@ struct NewTicketView: View {
                 } else {
                     Text("For example ABC-123 fix login, or a Linear or GitHub issue link")
                 }
-                if let chat { Text("“\(chat.title)” continues in the ticket. Its Claude restarts there.") }
+                if let chat { Text("“\(chat.title)” moves here, with its conversation. Its Claude restarts.") }
             }
             .font(.system(size: 12)).foregroundStyle(Theme.quiet).lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -451,7 +451,7 @@ struct NewTicketView: View {
             }
             Rectangle().fill(Theme.rule).frame(height: 1)
             HStack(spacing: 16) {
-                Hint(key: "⏎", what: "Create"); Hint(key: "⇥", what: "Pick repo"); Hint(key: "↑↓", what: "Move"); Hint(key: "esc", what: "Back")
+                Hint(key: "⏎", what: chat == nil ? "Create" : "Move"); Hint(key: "⇥", what: "Pick repo"); Hint(key: "↑↓", what: "Select"); Hint(key: "esc", what: "Back")
                 Spacer()
                 Text("Makes a git worktree in each.").foregroundStyle(Theme.quiet)
             }
@@ -475,7 +475,7 @@ struct SetupView: View {
                     .font(.system(size: 13)).foregroundStyle(Theme.quiet).lineSpacing(3)
                     .multilineTextAlignment(.center).frame(width: 400)
                 Button { model.chooseStart() } label: {
-                    HStack(spacing: 8) { Text("Choose Folder…").fontWeight(.semibold); Text("⏎").opacity(0.8) }
+                    HStack(spacing: 8) { Text("Choose Folder").fontWeight(.semibold); Text("⏎").opacity(0.8) }
                         .font(.system(size: 13)).foregroundStyle(.white)
                         .padding(.horizontal, 20).frame(height: 34)
                         .background(RoundedRectangle(cornerRadius: 8).fill(SwiftUI.Color.white.opacity(0.22)))

@@ -12,13 +12,13 @@ enum Action: Identifiable, Equatable {
     var id: String { title }
     var title: String {
         switch self {
-        case .ticket: "Make it a ticket…"
+        case .ticket: "Move to a new branch"
         case .changes: "Open changes in \(Editor.current?.name ?? "editor")"
         case .pullRequest(let p): "Open pull request #\(p.number)"
         case .issue(let i): i.label.hasPrefix("#") ? "Open issue \(i.label)" : "Open \(i.label) in Linear"
         case .folder: "Open folder in \(Editor.current?.name ?? "editor")"
-        case .label: "Label…"
-        case .delete: "Delete…"
+        case .label: "Label"
+        case .delete: "Delete"
         }
     }
     var icon: String {
@@ -543,7 +543,7 @@ final class AppModel {
             problem = "\(ticket.name) already has a conversation of its own."
             return
         }
-        busy = "Making \(ticket.name)…"
+        busy = "Making \(ticket.name)"
         Task {
             defer { busy = nil }
             if let p = await Task.detached(operation: { Create.ticket(branch: ticket.branch, in: new) }).value { problem = p.text; return }
@@ -571,7 +571,7 @@ final class AppModel {
         guard let root = start else { chooseStart(); return }
         if thread(link.id) != nil { open(link.id); return }
         guard busy == nil else { return }
-        busy = "Checking out \(link.label)…"
+        busy = "Checking out \(link.label)"
         query = ""
         let paths = store.paths
         Task {
@@ -629,7 +629,7 @@ final class AppModel {
         guard busy == nil else { return }
         let done = threads.filter { Search.group($0) == .done }
         guard !done.isEmpty else { problem = "Nothing to clean up. Tickets and reviews are done when their pull requests are merged or closed."; return }
-        busy = "Checking what's safe to delete…"
+        busy = "Checking what's safe to delete"
         Task {
             defer { busy = nil }
             // A closed one can have been opened again
@@ -660,7 +660,7 @@ final class AppModel {
             }
         case .all(let c):
             guard busy == nil else { return }
-            busy = "Cleaning up…"
+            busy = "Cleaning up"
             Task {
                 defer { busy = nil }
                 var failed: [String] = []

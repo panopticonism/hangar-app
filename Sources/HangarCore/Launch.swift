@@ -59,7 +59,7 @@ public struct Launch: Sendable {
         switch t.kind {
         case .chat:
             facts["folder"] = t.folder
-            lines.append("This is a chat in the `folder` below, not tied to a ticket or branch. Don't create branches or worktrees on your own: if the work needs its own branch or several repos, say so and ask the user to make the chat a ticket first (⌘B in Hangar), which keeps this conversation.")
+            lines.append("This is a chat in the `folder` below, not tied to a ticket or branch. Don't create branches or worktrees on your own: if the work needs its own branch or several repos, say so and ask the user to move the chat to a new branch first (⌘B in Hangar), which keeps this conversation.")
             lines.append("If the user wants a branch, never switch a repo's own checkout to it: create it as a worktree with \(add), and do the editing there. Include the ticket ID in the branch name if there is one: Hangar lists the worktree as a ticket by it.")
         case .ticket:
             facts["ticket"] = t.id

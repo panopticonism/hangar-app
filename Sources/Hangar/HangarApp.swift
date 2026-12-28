@@ -128,7 +128,7 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
         menu.addItem(item("Open Hangar", #selector(openPanel)))
         menu.addItem(.separator())
-        let start = item(model.start.map { "Start Folder: \(($0 as NSString).lastPathComponent)…" } ?? "Start Folder…", #selector(chooseStart))
+        let start = item(model.start.map { "Start Folder: \(($0 as NSString).lastPathComponent)" } ?? "Start Folder", #selector(chooseStart))
         start.toolTip = model.start
         menu.addItem(start)
         let shortcuts = NSMenu()
