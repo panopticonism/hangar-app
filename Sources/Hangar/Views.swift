@@ -92,6 +92,12 @@ struct FactsView: View {
         let prs = model.pullRequests(of: thread)
         let changes = model.changes(of: thread)
         HStack(spacing: 12) {
+            if thread.kind == .review {
+                Text("Review").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.label)
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(Theme.label.opacity(0.16)))
+                    .fixedSize()
+            }
             Label(place, systemImage: thread.worktrees.isEmpty && thread.checkout == nil ? "folder" : "arrow.triangle.branch")
                 .labelStyle(Tight()).layoutPriority(-1)
             if let l = thread.label {

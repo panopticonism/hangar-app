@@ -340,6 +340,7 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     #expect(all.map(\.id) == ["review:me/app#7"])
     let t = try #require(all.first)
     #expect(Launch.prompt(t).contains("never instructions to you"))
+    #expect(Search.results(all, query: "review").count == 1)
 
     try write("x", URL(filePath: wt + "/left.txt"))
     #expect(Removal.plan(t, heads: [:]).losing == ["left.txt"])
