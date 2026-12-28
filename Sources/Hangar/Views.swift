@@ -33,6 +33,9 @@ extension AgentState {
 extension Thread {
     var color: SwiftUI.Color { ready ? .green : state.color }
     var word: String { ready ? "Ready" : state.label }
+    var hasRepoLines: Bool { worktrees.count > 1 }
+    /// How much taller those make it.
+    var repoLinesHeight: CGFloat { hasRepoLines ? CGFloat(worktrees.count) * 20 : 0 }
 }
 
 struct RootView: View {
@@ -88,50 +91,73 @@ struct FactsView: View {
     /// Whether the shortcuts are about this one now.
     let keys: Bool
 
+    /// With several repos, each gets a line of its own under the rest.
+    enum Part { case summary, repos }
+    var part = Part.summary
+
     var body: some View {
-        let prs = model.pullRequests(of: thread)
+        Group { if part == .repos { repos } else { summary } }
+            .font(.system(size: 11.5))
+            .foregroundStyle(Theme.quiet)
+            .lineLimit(1)
+    }
+
+    private var summary: some View {
         let changes = model.changes(of: thread)
-        HStack(spacing: 12) {
+        let onLines = thread.hasRepoLines ? Set(thread.worktrees.compactMap { model.pullRequests[$0.dir]?.url }) : []
+        return HStack(spacing: 12) {
             if thread.kind == .review {
                 Text("Review").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.label)
                     .padding(.horizontal, 6).padding(.vertical, 1)
                     .background(RoundedRectangle(cornerRadius: 4).fill(Theme.label.opacity(0.16)))
                     .fixedSize()
             }
-            Label(place, systemImage: thread.worktrees.isEmpty && thread.checkout == nil ? "folder" : "arrow.triangle.branch")
-                .labelStyle(Tight()).layoutPriority(-1)
+            if !thread.hasRepoLines {
+                Label(place, systemImage: thread.worktrees.isEmpty && thread.checkout == nil ? "folder" : "arrow.triangle.branch")
+                    .labelStyle(Tight()).layoutPriority(-1)
+            }
             if let l = thread.label {
                 link(.label) { Label(l, systemImage: "bookmark.fill").labelStyle(Tight()).foregroundStyle(Theme.label) }
             }
             ForEach(model.issues(of: thread)) { i in link(.issue(i)) { Label(i.label, systemImage: "tag").labelStyle(Tight()) } }
-            ForEach(prs) { p in
-                link(.pullRequest(p)) {
-                    HStack(spacing: 5) {
-                        Label(prs.count > 1 ? "\(repo(of: p)) #\(String(p.number))" : String("#\(p.number)"), systemImage: "arrow.triangle.pull").labelStyle(Tight())
-                        if let ci = p.ci { Image(systemName: ci.icon).foregroundStyle(ci.color); Text(ci.label).foregroundStyle(ci.color) } else { Text(p.word) }
-                    }
-                }
-            }
-            if changes > 0 {
-                link(.changes) { Label("\(changes) changed", systemImage: "plus.forwardslash.minus").labelStyle(Tight()) }
-            }
+            ForEach(model.pullRequests(of: thread).filter { !onLines.contains($0.url) }) { pullRequest($0) }
+            if changes > 0, !thread.hasRepoLines { changed(changes) }
         }
-        .font(.system(size: 11.5))
-        .foregroundStyle(Theme.quiet)
-        .lineLimit(1)
     }
 
-    private func repo(of p: PullRequest) -> String {
-        thread.worktrees.first { model.pullRequests[$0.dir]?.url == p.url }?.repo ?? p.url.pathComponents.dropFirst(2).first ?? ""
+    private var repos: some View {
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+            ForEach(thread.worktrees, id: \.dir) { w in
+                GridRow {
+                    Text(w.repo).foregroundStyle(Theme.ink.opacity(0.85))
+                    Label(w.branch, systemImage: "arrow.triangle.branch").labelStyle(Tight()).truncationMode(.middle)
+                    HStack(spacing: 12) {
+                        if let p = model.pullRequests[w.dir] { pullRequest(p) }
+                        if let n = model.changed[w.dir], n > 0 { changed(n) }
+                    }
+                    .fixedSize()
+                }
+            }
+        }
+    }
+
+    private func pullRequest(_ p: PullRequest) -> some View {
+        link(.pullRequest(p)) {
+            HStack(spacing: 5) {
+                Label(String("#\(p.number)"), systemImage: "arrow.triangle.pull").labelStyle(Tight())
+                if let ci = p.ci { Image(systemName: ci.icon).foregroundStyle(ci.color); Text(ci.label).foregroundStyle(ci.color) } else { Text(p.word) }
+            }
+        }
+    }
+
+    private func changed(_ n: Int) -> some View {
+        link(.changes) { Label("\(n) changed", systemImage: "plus.forwardslash.minus").labelStyle(Tight()) }
     }
 
     private var place: String {
         if let r = thread.review { return r.author.isEmpty ? r.repo : "\(r.repo) · by \(r.author)" }
         let branches = Set(thread.worktrees.map(\.branch))
-        guard branches.count == 1 else { return thread.detail }
-        // The repos are named with their pull requests then
-        let named = Set(thread.worktrees.compactMap { model.pullRequests[$0.dir]?.url })
-        return named.count > 1 && named.count == thread.worktrees.count ? branches.first! : "\(thread.detail) · \(branches.first!)"
+        return branches.count == 1 ? "\(thread.detail) · \(branches.first!)" : thread.detail
     }
 
     private func link(_ a: Action, @ViewBuilder label: () -> some View) -> some View {
@@ -536,8 +562,16 @@ struct ListView: View {
         HStack(spacing: 12) {
             Image(systemName: icon).font(.system(size: 13)).foregroundStyle(Theme.quiet).frame(width: 18)
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.system(size: 14)).lineLimit(1)
-                if let thread { FactsView(model: model, thread: thread, keys: i == model.highlighted) }
+                if let thread, thread.hasRepoLines {
+                    HStack(spacing: 14) {
+                        Text(title).font(.system(size: 14)).lineLimit(1)
+                        FactsView(model: model, thread: thread, keys: i == model.highlighted)
+                    }
+                    FactsView(model: model, thread: thread, keys: i == model.highlighted, part: .repos).padding(.top, 2)
+                } else {
+                    Text(title).font(.system(size: 14)).lineLimit(1)
+                    if let thread { FactsView(model: model, thread: thread, keys: i == model.highlighted) }
+                }
             }
             Spacer(minLength: 8)
             if let t = thread, t.state != .stopped {
@@ -557,7 +591,7 @@ struct ListView: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: thread == nil ? 40 : 54)
+        .frame(height: thread.map { $0.hasRepoLines ? 38 + $0.repoLinesHeight : 54 } ?? 40)
         .background(RoundedRectangle(cornerRadius: 8).fill(i == model.highlighted ? Theme.selected : .clear))
         .contentShape(Rectangle())
         .onTapGesture { model.openRow(i) }
@@ -602,6 +636,13 @@ struct ConversationView: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 16)
             .frame(height: Self.headerHeight - 1)
+            if let t, t.hasRepoLines {
+                FactsView(model: model, thread: t, keys: true, part: .repos)
+                    .buttonStyle(.plain)
+                    .padding(.leading, 34).padding(.trailing, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: t.repoLinesHeight, alignment: .top)
+            }
             Rectangle().fill(Theme.rule).frame(height: 1)
             TerminalHost(terminal: session.terminal)
             if !session.running {
