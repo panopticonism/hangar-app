@@ -16,9 +16,10 @@ enum SelfTest {
                 switch parts[0] {
                 case "wait": try? await Task.sleep(for: .seconds(Double(arg) ?? 1))
                 case "type": for c in arg { press(panel, code: 0xFF, chars: String(c)) }
-                case "key": press(panel, code: UInt16(arg) ?? 0, chars: arg == "36" ? "\r" : arg == "53" ? "\u{1b}" : arg == "48" ? "\t" : "\u{F701}")
+                case "key": press(panel, code: UInt16(arg) ?? 0, chars: arg == "36" ? "\r" : arg == "53" ? "\u{1b}" : arg == "48" ? "\t" : arg == "126" ? "\u{F700}" : "\u{F701}")
                 case "shiftreturn": press(panel, code: 36, chars: "\r", mods: .shift)
                 case "cmd": press(panel, code: 0xFF, chars: arg, mods: .command)
+                case "shiftcmd": press(panel, code: 0xFF, chars: arg, mods: [.command, .shift])
                 case "folder": model.askForFolder = { $0(URL(filePath: arg)) }
                 case "states": print("states:", model.threads.map { "\($0.title): \($0.state)" }, "start:", model.start ?? "-")
                 case "query": model.query = arg

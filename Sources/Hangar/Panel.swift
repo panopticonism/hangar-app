@@ -76,7 +76,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.orderOut(nil)
         hiddenAt = Date()
         model.confirming = nil
-        model.leaveLabel()
+        model.goBack()
         model.visible = false
     }
 
@@ -156,7 +156,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         if case .label = model.screen {
             if (panel.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return false }
             switch key {
-            case kVK_Escape: model.leaveLabel(); return true
+            case kVK_Escape: model.goBack(); return true
             case kVK_DownArrow: model.move(1); return true
             case kVK_UpArrow: model.move(-1); return true
             case kVK_Return, kVK_ANSI_KeypadEnter: model.pickLabel(model.highlighted); return true
@@ -165,10 +165,22 @@ final class PanelController: NSObject, NSWindowDelegate {
                 if mods == .command, !["a", "c", "v", "x", "z", "q", "w"].contains(e.charactersIgnoringModifiers), key != kVK_Delete { return true }
             }
         }
-        let labelling = if case .label = model.screen { true } else { false }
+        if case .newTicket = model.screen {
+            if (panel.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return false }
+            switch key {
+            case kVK_Escape: model.goBack(); return true
+            case kVK_DownArrow: model.move(1); return true
+            case kVK_UpArrow: model.move(-1); return true
+            case kVK_Tab: model.pick(model.highlighted); return true
+            case kVK_Return, kVK_ANSI_KeypadEnter: model.makeTicket(); return true
+            default:
+                if mods.contains(.command), !["a", "c", "v", "x", "z", "q", "w"].contains(e.charactersIgnoringModifiers), key != kVK_Delete { return true }
+            }
+        }
+        let labelling = switch model.screen { case .label, .newTicket: true; default: false }
         if mods == .command, !(labelling && key == kVK_Delete) {
             if key == kVK_Delete { return model.act(shortcut: "⌘⌫") }
-            if let c = e.charactersIgnoringModifiers?.uppercased(), ["D", "G", "T", "O", "L"].contains(c) { _ = model.act(shortcut: "⌘\(c)"); return true }
+            if let c = e.charactersIgnoringModifiers?.uppercased(), ["B", "D", "G", "T", "O", "L"].contains(c) { _ = model.act(shortcut: "⌘\(c)"); return true }
             switch e.charactersIgnoringModifiers {
             case "k": model.toggleSearch(); return true
             case "n": model.newChat(); return true
@@ -183,6 +195,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             default: break
             }
         }
+        if mods == [.command, .shift], !labelling, e.charactersIgnoringModifiers?.lowercased() == "n" { model.nameTicket(); return true }
         if mods == [.command, .shift], let c = e.charactersIgnoringModifiers?.uppercased(), ["G", "T"].contains(c) {
             _ = model.act(shortcut: "⇧⌘\(c)")
             return true
@@ -201,7 +214,7 @@ final class PanelController: NSObject, NSWindowDelegate {
                 return true
             default: return false
             }
-        case .label: return false
+        case .label, .newTicket: return false
         case .elsewhere(let t, let app):
             switch key {
             case kVK_Escape: model.show(.list); return true

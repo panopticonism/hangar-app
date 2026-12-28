@@ -7,11 +7,12 @@ typealias Thread = HangarCore.Thread
 
 /// Something you can do with a chat or ticket, besides opening it.
 enum Action: Identifiable, Equatable {
-    case changes, pullRequest(PullRequest), issue(Issue), folder, label, delete
+    case ticket, changes, pullRequest(PullRequest), issue(Issue), folder, label, delete
 
     var id: String { title }
     var title: String {
         switch self {
+        case .ticket: "Make it a ticket…"
         case .changes: "Open changes in \(Editor.current?.name ?? "editor")"
         case .pullRequest(let p): "Open pull request #\(p.number)"
         case .issue(let i): i.label.hasPrefix("#") ? "Open issue \(i.label)" : "Open \(i.label) in Linear"
@@ -22,6 +23,7 @@ enum Action: Identifiable, Equatable {
     }
     var icon: String {
         switch self {
+        case .ticket: "arrow.triangle.branch"
         case .changes: "plus.forwardslash.minus"
         case .pullRequest: "arrow.triangle.pull"
         case .issue: "tag"
@@ -34,7 +36,7 @@ enum Action: Identifiable, Equatable {
     var hasButton: Bool { switch self { case .pullRequest, .issue: false; default: true } }
     /// With ⌘. A second pull request or issue is with ⇧ too.
     var key: String {
-        switch self { case .changes: "D"; case .pullRequest: "G"; case .issue: "T"; case .folder: "O"; case .label: "L"; case .delete: "⌫" }
+        switch self { case .ticket: "B"; case .changes: "D"; case .pullRequest: "G"; case .issue: "T"; case .folder: "O"; case .label: "L"; case .delete: "⌫" }
     }
 }
 
@@ -88,6 +90,22 @@ final class AppModel {
         case elsewhere(Thread, app: URL?)
         /// Choosing a label for a chat or ticket.
         case label(String)
+        /// Naming a ticket and picking its repos, for a new conversation or a chat's.
+        case newTicket(chat: String?)
+    }
+
+    /// What can be started from what's typed.
+    enum Offer: Equatable, Identifiable {
+        case chat(String), ticket(TicketName), review(PullRequestLink)
+        var id: String { title }
+        var title: String {
+            switch self {
+            case .chat(let t): "New chat: \(t)"
+            case .ticket(let t): "New ticket: \(t.name)"
+            case .review(let l): "Review pull request \(l.label)"
+            }
+        }
+        var icon: String { switch self { case .chat: "bubble.left"; case .ticket: "tag"; case .review: "eye" } }
     }
 
     private(set) var threads: [Thread] = []
@@ -97,7 +115,7 @@ final class AppModel {
     var needsStart: Bool { loaded && start == nil && screen == .list }
     private(set) var sessions: [String: Session] = [:]
     private(set) var screen = Screen.list
-    var query = "" { didSet { if query != oldValue { highlighted = 0 } } }
+    var query = "" { didSet { if query != oldValue, !isNamingTicket { highlighted = 0 } } }
     var highlighted = 0
     var pinned = false
     /// Shown for a few seconds.
@@ -105,13 +123,18 @@ final class AppModel {
         didSet {
             clearing?.cancel()
             guard problem != nil else { return }
-            clearing = Task { try? await Task.sleep(for: .seconds(6)); if !Task.isCancelled { problem = nil } }
+            clearing = Task { try? await Task.sleep(for: .seconds(10)); if !Task.isCancelled { problem = nil } }
         }
     }
     /// What you're being asked to delete, and whether Delete (rather than Cancel) is selected.
     var confirming: Removal?
     var deleteSelected = true
-    @ObservationIgnored private var beforeLabel: (screen: Screen, query: String, row: Int) = (.list, "", 0)
+    /// What's being made, while it takes a moment.
+    private(set) var busy: String?
+    /// The repos a new ticket can have, and the picked ones by folder.
+    private(set) var repos: [Repo] = []
+    private(set) var picked: Set<String> = []
+    @ObservationIgnored private var before: (screen: Screen, query: String, row: Int) = (.list, "", 0)
     /// By link for one a conversation names, by folder for a worktree's branch.
     private(set) var pullRequests: [String: PullRequest] = [:]
     private(set) var changed: [String: Int] = [:]
@@ -152,19 +175,31 @@ final class AppModel {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return q.isEmpty ? nil : q
     }
-    /// The results, plus "New chat" once something is typed.
-    var rowCount: Int { results.count + (newChatTitle == nil ? 0 : 1) }
+    /// Under the results once something is typed, the likeliest first.
+    var offers: [Offer] {
+        guard let typed = newChatTitle else { return [] }
+        if let link = PullRequestLink(typed) { return [.review(link), .chat(typed)] }
+        guard typed.count <= 80 || typed.hasPrefix("https://"), let ticket = TicketName(typed) else { return [.chat(typed)] }
+        return ticket.isExact ? [.ticket(ticket), .chat(typed)] : [.chat(typed), .ticket(ticket)]
+    }
+    var rowCount: Int { results.count + offers.count }
     func thread(_ id: String) -> Thread? { threads.first { $0.id == id } }
 
     func move(_ by: Int) {
-        let count = if case .label = screen { labelChoices.count } else { rowCount }
+        let count = switch screen { case .label: labelChoices.count; case .newTicket: repos.count; default: rowCount }
         guard count > 0 else { return }
         highlighted = min(max(highlighted + by, 0), count - 1)
     }
 
     func openRow(_ i: Int) {
         let r = results
-        if r.indices.contains(i) { open(r[i].id) } else if i == r.count, let t = newChatTitle { newChat(t) }
+        if r.indices.contains(i) { open(r[i].id); return }
+        guard offers.indices.contains(i - r.count) else { return }
+        switch offers[i - r.count] {
+        case .chat(let t): newChat(t)
+        case .ticket: nameTicket()
+        case .review(let l): review(l)
+        }
     }
 
     // MARK: Refreshing
@@ -195,8 +230,7 @@ final class AppModel {
         let store = store
         let (found, start) = await Task.detached { (store.threads(running: Running.claudes()), store.start) }.value
         // The row you're on stays under the highlight when the order changes
-        let labelling = if case .label = screen { true } else { false }
-        let current = !labelling && results.indices.contains(highlighted) ? results[highlighted].id : nil
+        let current = screen == .list && results.indices.contains(highlighted) ? results[highlighted].id : nil
         let next = found.map { t in
             var t = t
             // Started here, but still in its shell or not reported by its hooks yet
@@ -221,7 +255,7 @@ final class AppModel {
 
     func pullRequests(of t: Thread) -> [PullRequest] {
         var seen = Set<URL>()
-        return (t.worktrees.map(\.dir) + [t.prURL].compactMap { $0 }).compactMap { pullRequests[$0] }.filter { seen.insert($0.url).inserted }
+        return ((t.review == nil ? t.worktrees.map(\.dir) : []) + [t.prURL].compactMap { $0 }).compactMap { pullRequests[$0] }.filter { seen.insert($0.url).inserted }
     }
     func issues(of t: Thread) -> [Issue] {
         let linked = pullRequests(of: t).flatMap(\.issues)
@@ -232,7 +266,7 @@ final class AppModel {
     func changes(of t: Thread) -> Int { t.places.reduce(0) { $0 + (changed[$1.dir] ?? 0) } }
 
     func actions(for t: Thread) -> [Action] {
-        (t.places.isEmpty ? [] : [.changes]) + pullRequests(of: t).map(Action.pullRequest) + issues(of: t).map(Action.issue) + [.folder, .label, .delete]
+        (t.kind == .chat && t.folder == start ? [.ticket] : []) + (t.places.isEmpty ? [] : [.changes]) + pullRequests(of: t).map(Action.pullRequest) + issues(of: t).map(Action.issue) + [.folder, .label, .delete]
     }
 
     /// Asks git and GitHub about what's listed. Open pull requests are looked at every minute or so while
@@ -246,7 +280,7 @@ final class AppModel {
             if now.timeIntervalSince(lookedUp[key] ?? .distantPast) > (visible ? wait : max(wait, 600)) { due.append((key, url, dir)) }
         }
         for t in threads {
-            for w in t.worktrees { want(w.dir, url: nil, dir: w.dir) }
+            for w in t.worktrees where t.review == nil { want(w.dir, url: nil, dir: w.dir) }
             if let u = t.prURL { want(u, url: u, dir: nil) }
         }
         let dirs = visible ? Set(threads.flatMap { $0.places.map(\.dir) }) : []
@@ -295,6 +329,7 @@ final class AppModel {
         switch screen {
         case .conversation(let id), .label(let id): thread(id)
         case .elsewhere(let t, _): t
+        case .newTicket: nil
         case .list: results.indices.contains(highlighted) ? results[highlighted] : nil
         }
     }
@@ -315,6 +350,7 @@ final class AppModel {
             let dirs = t.places.isEmpty ? [t.checkout?.dir ?? t.folder] : t.places.map(\.dir)
             for d in dirs { openInEditor([d]) }
         case .changes: openChanges(t)
+        case .ticket: nameTicket(from: t)
         case .label: chooseLabel(t)
         case .delete: askToDelete(t)
         }
@@ -335,7 +371,7 @@ final class AppModel {
     /// editor, as one patch next to the repo.
     private func openChanges(_ t: Thread) {
         guard let e = Editor.current else { problem = "No editor found. Pick one from the menu bar icon."; return }
-        let bases = Dictionary(t.worktrees.compactMap { w in pullRequests[w.dir].map { (w.dir, $0.base) } }, uniquingKeysWith: { a, _ in a })
+        let bases = Dictionary(t.worktrees.compactMap { w in (pullRequest(for: w, of: t)?.base ?? t.review?.base).map { (w.dir, $0) } }, uniquingKeysWith: { a, _ in a })
         let folder = store.paths.changes
         let compares = e.compares
         Task {
@@ -385,7 +421,7 @@ final class AppModel {
     }
 
     private func chooseLabel(_ t: Thread) {
-        beforeLabel = (screen, query, highlighted)
+        before = (screen, query, highlighted)
         screen = .label(t.id)
         query = ""
         highlighted = 0
@@ -399,15 +435,115 @@ final class AppModel {
             try store.setLabel(label, on: id)
             if let i = threads.firstIndex(where: { $0.id == id }) { threads[i].label = label }
         } catch { problem = "Couldn't save the label: \(error.localizedDescription)" }
-        leaveLabel()
+        goBack()
     }
 
-    func leaveLabel() {
-        guard case .label = screen else { return }
-        screen = beforeLabel.screen
-        query = beforeLabel.query
-        highlighted = min(beforeLabel.row, max(0, rowCount - 1))
+    /// From choosing a label or naming a ticket.
+    func goBack() {
+        switch screen { case .label, .newTicket: break; default: return }
+        screen = before.screen
+        query = before.query
+        highlighted = min(before.row, max(0, rowCount - 1))
         onScreen()
+    }
+
+    // MARK: New tickets
+
+    private var isNamingTicket: Bool { if case .newTicket = screen { true } else { false } }
+
+    /// What's typed, on the branch the ticket already has if only its ID was.
+    var ticket: TicketName? {
+        guard var t = TicketName(query) else { return nil }
+        if t.isBare, let b = thread(t.name)?.worktrees.first?.branch { t.branch = b }
+        return t
+    }
+    /// The repos the ticket already has a worktree in.
+    var ticketHas: Set<String> { Set(ticket.flatMap { thread($0.name) }?.worktrees.map(\.repoDir) ?? []) }
+
+    /// Starts with what's typed in the search.
+    func nameTicket(from chat: Thread? = nil) {
+        guard let start else { chooseStart(); return }
+        guard busy == nil else { return }
+        if let chat, chat.pid != nil, sessions[chat.id]?.running != true {
+            problem = "Its Claude is running in another app. Exit it there first."
+            return
+        }
+        before = (screen, query, highlighted)
+        let typed = chat == nil && screen == .list ? query : ""
+        screen = .newTicket(chat: chat?.id)
+        query = typed
+        highlighted = 0
+        repos = []
+        picked = []
+        onScreen()
+        Task {
+            let found = await Task.detached { Git.repos(in: start) }.value
+            guard isNamingTicket else { return }
+            repos = found
+            if found.count == 1 { picked = [found[0].dir] } else if let c = chat?.checkout, c.hasGit { picked = [c.dir] }
+            if let i = found.firstIndex(where: { picked.contains($0.dir) }) { highlighted = i }
+        }
+    }
+
+    func pick(_ i: Int) {
+        guard repos.indices.contains(i) else { return }
+        highlighted = i
+        let dir = repos[i].dir
+        guard !ticketHas.contains(dir) else { return }
+        if picked.remove(dir) == nil { picked.insert(dir) }
+    }
+
+    func makeTicket() {
+        guard case .newTicket(let chat) = screen, busy == nil else { return }
+        guard let ticket else { problem = "Type a ticket ID, a few words, or a branch."; return }
+        let has = ticketHas, new = repos.filter { picked.contains($0.dir) && !has.contains($0.dir) }
+        guard !(has.isEmpty && new.isEmpty) else { problem = "Pick at least one repo with ⇥."; return }
+        if chat != nil, let there = thread(ticket.name), there.session != nil || there.pid != nil {
+            problem = "\(ticket.name) already has a conversation of its own."
+            return
+        }
+        busy = "Making \(ticket.name)…"
+        Task {
+            defer { busy = nil }
+            if let p = await Task.detached(operation: { Create.ticket(branch: ticket.branch, in: new) }).value { problem = p.text; return }
+            if let chat {
+                guard await stop(chat) else { problem = "Its Claude didn't stop, so it's still a chat. The worktrees are made."; await load(); return }
+                await load()
+                do {
+                    guard let t = thread(chat) else { throw Problem(text: "") }
+                    try store.move(chat: t, to: ticket.name)
+                } catch { problem = "Couldn't move the conversation, so it's still a chat. The worktrees are made."; return }
+                sessions[chat] = nil
+                if lastConversation == chat { lastConversation = nil }
+            }
+            await load()
+            let here = isNamingTicket
+            if here { show(.list) }
+            guard let t = thread(ticket.name) else { problem = "The worktrees are made, but \(ticket.name) isn't listed yet."; return }
+            if here { open(t.id) } else if sessions[t.id]?.running != true, t.pid == nil { start(t, showing: false) }
+        }
+    }
+
+    // MARK: Reviews
+
+    func review(_ link: PullRequestLink) {
+        guard let root = start else { chooseStart(); return }
+        if thread(link.id) != nil { open(link.id); return }
+        guard busy == nil else { return }
+        busy = "Checking out \(link.label)…"
+        query = ""
+        let paths = store.paths
+        Task {
+            defer { busy = nil }
+            switch await Task.detached(operation: { Review.start(link, root: root, paths: paths) }).value {
+            case .failure(let p): problem = p.text
+            case .success(let r):
+                await load()
+                guard let t = thread(r.id) else { return }
+                // You may be somewhere else by now
+                start(t, message: "Review pull request #\(r.number).", showing: screen == .list && query.isEmpty)
+            }
+        }
     }
 
     // MARK: Deleting
@@ -426,7 +562,20 @@ final class AppModel {
     }
 
     private func heads(of t: Thread) -> [String: String] {
-        t.worktrees.reduce(into: [:]) { $0[$1.dir] = pullRequests[$1.dir]?.head }
+        t.worktrees.reduce(into: [:]) { $0[$1.dir] = pullRequest(for: $1, of: t)?.head }
+    }
+
+    private func pullRequest(for w: Worktree, of t: Thread) -> PullRequest? { pullRequests[t.review?.url ?? w.dir] }
+
+    /// Whether its Claude has exited, if it ran here.
+    private func stop(_ id: String) async -> Bool {
+        guard let s = sessions[id], s.running else { return true }
+        s.stop()
+        for _ in 0..<50 where s.running { try? await Task.sleep(for: .milliseconds(100)) }
+        guard !s.running else { return false }
+        // Its last hook still writes what it's doing
+        try? await Task.sleep(for: .milliseconds(700))
+        return true
     }
 
     func delete(_ r: Removal) {
@@ -434,13 +583,7 @@ final class AppModel {
         guard r.blocked == nil else { return }
         let id = r.thread.id, heads = heads(of: r.thread), paths = store.paths
         Task {
-            if let s = sessions[id], s.running {
-                s.stop()
-                for _ in 0..<50 where s.running { try? await Task.sleep(for: .milliseconds(100)) }
-                guard !s.running else { problem = "Its Claude didn't stop, so nothing was deleted."; return }
-                // Its last hook still writes what it's doing
-                try? await Task.sleep(for: .milliseconds(700))
-            }
+            guard await stop(id) else { problem = "Its Claude didn't stop, so nothing was deleted."; return }
             // Someone may have opened it elsewhere while you were asked
             if await Task.detached(operation: { Running.claudes()[id] }).value != nil {
                 problem = "Its Claude is running in another app, so nothing was deleted."
@@ -505,7 +648,7 @@ final class AppModel {
         } catch { problem = "Couldn't make the chat: \(error.localizedDescription)" }
     }
 
-    private func start(_ t: Thread, message: String? = nil) {
+    private func start(_ t: Thread, message: String? = nil, showing: Bool = true) {
         do {
             let launch = try Launch(t, paths: store.paths, firstMessage: message, program: Bundle.main.executablePath)
             let s = Session(thread: t, launch: launch, size: terminalSize(), fontSize: fontSize)
@@ -520,7 +663,7 @@ final class AppModel {
                 self.refresh()
             }
             sessions[t.id] = s
-            show(.conversation(t.id))
+            if showing { show(.conversation(t.id)) } else { refresh() }
         } catch { problem = "Couldn't start Claude: \(error.localizedDescription)" }
     }
 

@@ -42,6 +42,16 @@ public enum Git {
         }
     }
 
+    /// The remote that is the link's repo, if any.
+    static func remote(of dir: String, for link: PullRequestLink) -> String? {
+        let want = "\(link.owner)/\(link.repo)".lowercased()
+        for line in (Shell.git(dir, "remote", "-v") ?? "").split(separator: "\n") {
+            let parts = line.split(whereSeparator: \.isWhitespace)
+            if parts.count > 1, let m = parts[1].lowercased().firstMatch(of: #/[:/]([^/:]+/[^/]+?)(?:\.git)?/?$/#), m.1 == want { return String(parts[0]) }
+        }
+        return nil
+    }
+
     static func parse(_ porcelain: String) -> [(dir: String, branch: String?)] {
         var out: [(dir: String, branch: String?)] = []
         for line in porcelain.split(separator: "\n") {

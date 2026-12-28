@@ -17,10 +17,10 @@ public struct Worktree: Sendable, Equatable {
     public var root: String
 }
 
-/// A chat or a ticket: something with a Claude of its own.
+/// A chat, a ticket or a review: something with a Claude of its own.
 public struct Thread: Identifiable, Sendable, Equatable {
-    public enum Kind: Sendable { case chat, ticket }
-    /// The name its Claude and hooks go by: "chat:<id>", or the ticket's own.
+    public enum Kind: Sendable { case chat, ticket, review }
+    /// The name its Claude and hooks go by: "chat:<id>", "review:<owner>/<repo>#<number>", or the ticket's own.
     public var id: String
     public var kind: Kind
     public var title: String
@@ -40,6 +40,7 @@ public struct Thread: Identifiable, Sendable, Equatable {
     public var prURL: String?
     /// Your own note on it, like "Waiting on someone". It keeps it at the bottom of the list.
     public var label: String?
+    public var review: Review?
 
     public var detail: String {
         let repos = Set(worktrees.map(\.repo)).sorted()
@@ -112,8 +113,20 @@ public final class ThreadStore: @unchecked Sendable {
                               at: Date(timeIntervalSince1970: max(status[name]?.at ?? 0, c.at ?? 0)), checkout: f.checkout, prURL: f.prURL))
         }
 
+        let reviews = jsonRecords(Review.self, in: paths.reviews)
+        for r in reviews {
+            let s = session(r.id, own: nil, folder: r.root)
+            let there = FileManager.default.fileExists(atPath: r.dir)
+            out.append(Thread(id: r.id, kind: .review, title: r.title, folder: r.root, root: r.root,
+                              worktrees: there ? [Worktree(repo: r.repo, repoDir: r.repoDir, dir: r.dir, branch: r.branch, root: r.root)] : [],
+                              session: s, state: state(r.id), pid: running[r.id],
+                              at: Date(timeIntervalSince1970: max(status[r.id]?.at ?? 0, r.at)), prURL: r.url, review: r))
+        }
+
         if let start {
-            for (name, wts) in Dictionary(grouping: Git.worktrees(root: start), by: { Git.ticket(of: $0.branch) }) {
+            func real(_ dir: String) -> String { URL(filePath: dir).resolvingSymlinksInPath().path }
+            let reviewed = Set(reviews.map { real($0.dir) })
+            for (name, wts) in Dictionary(grouping: Git.worktrees(root: start).filter { !reviewed.contains(real($0.dir)) }, by: { Git.ticket(of: $0.branch) }) {
                 let s = session(name, own: nil, folder: start)
                 out.append(Thread(id: name, kind: .ticket, title: name, folder: start, root: start,
                                   worktrees: wts.sorted { $0.repo < $1.repo }, session: s, state: state(name), pid: running[name],
@@ -145,6 +158,21 @@ public final class ThreadStore: @unchecked Sendable {
             .write(to: paths.chats.appending(path: "\(id).json"), options: .atomic)
         return Thread(id: "chat:\(id)", kind: .chat, title: title, folder: root, root: root, worktrees: [],
                       session: nil, state: .stopped, pid: nil, at: Date(timeIntervalSince1970: at))
+    }
+
+    /// The ticket takes over the chat's conversation and label. The chat's Claude has to have exited.
+    public func move(chat t: Thread, to ticket: String) throws {
+        let fm = FileManager.default
+        // Read again: its last hook may have named a newer conversation
+        if let session = threads(running: [:]).first(where: { $0.id == t.id })?.session {
+            let value: [String: Any] = ["thread": ticket, "state": "ended", "session": session, "at": Int(Date().timeIntervalSince1970)]
+            try fm.createDirectory(at: paths.status, withIntermediateDirectories: true)
+            try JSONSerialization.data(withJSONObject: value)
+                .write(to: paths.status.appending(path: ticket.replacingOccurrences(of: "/", with: "_") + ".json"), options: .atomic)
+        }
+        if let l = labels()[t.id] { try setLabel(l, on: ticket); try setLabel(nil, on: t.id) }
+        try fm.removeItem(at: paths.chats.appending(path: "\(t.id.dropFirst("chat:".count)).json"))
+        try? fm.removeItem(at: paths.status.appending(path: "\(t.id).json"))
     }
 
     // MARK: Transcripts

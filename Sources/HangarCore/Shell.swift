@@ -6,7 +6,7 @@ enum Shell {
         var out: String { String(decoding: data, as: UTF8.self) }
     }
 
-    static func run(_ tool: String, _ args: [String], in dir: String? = nil) -> Result? {
+    static func run(_ tool: String, _ args: [String], in dir: String? = nil, timeout: TimeInterval? = nil) -> Result? {
         // Apps opened from Finder have neither Homebrew nor ~/.local/bin on their PATH
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let path = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
@@ -18,6 +18,7 @@ enum Shell {
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = path.joined(separator: ":")
         env["GH_PROMPT_DISABLED"] = "1"
+        env["GIT_TERMINAL_PROMPT"] = "0"
         // Looking at a repo must never get in the way of a Claude committing in it
         env["GIT_OPTIONAL_LOCKS"] = "0"
         p.environment = env
@@ -25,6 +26,7 @@ enum Shell {
         p.standardOutput = out
         p.standardError = err
         guard (try? p.run()) != nil else { return nil }
+        if let timeout { DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { if p.isRunning { p.terminate() } } }
         // Both at once: a full pipe nobody reads would stop the tool
         nonisolated(unsafe) var errors = Data()
         let done = DispatchGroup()

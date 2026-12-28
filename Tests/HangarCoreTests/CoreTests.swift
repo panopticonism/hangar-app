@@ -271,3 +271,82 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
 
     #expect(Hook.settings(program: "/A pp/it's")?.contains(#"'/A pp/it'\\''s' hook idle"#) == true)
 }
+
+@Test func readsTicketsAsTyped() {
+    func read(_ s: String) -> [String]? { TicketName(s).map { [$0.name, $0.branch] } }
+    #expect(read(" ABC-123 Fix the Løgin! ") == ["ABC-123", "abc-123-fix-the-login"])
+    #expect(read("abc-123") == ["ABC-123", "abc-123"])
+    #expect(TicketName("ABC-123")?.isBare == true)
+    #expect(read("feat/ABC-1-Thing") == ["ABC-1", "feat/ABC-1-Thing"])
+    #expect(read("https://linear.app/acme/issue/ABC-9/fix-it?x=1") == ["ABC-9", "abc-9-fix-it"])
+    #expect(read("https://github.com/me/app/issues/42#top") == ["42", "42"])
+    #expect(TicketName("dark mode")?.isExact == false)
+    for bad in ["", "!!", "-x/y", "a/../b", "a/b.lock", "https://example.com/x", "a/b~1"] { #expect(read(bad) == nil, "\(bad)") }
+}
+
+@Test func readsPullRequestLinks() {
+    #expect(PullRequestLink("https://github.com/Me/app/pull/7/files#diff")?.id == "review:me/app#7")
+    for bad in ["https://github.com/me/app/issues/7", "http://github.com/me/app/pull/7", "see https://github.com/me/app/pull/7", "https://github.com/me/app/pull/7x"] {
+        #expect(PullRequestLink(bad) == nil)
+    }
+}
+
+@Test func makesATicketInEveryRepoOrNone() throws {
+    let p = try tempHome(), root = p.home.appending(path: "projects").path
+    try sh("""
+    git init -q --bare -b main '\(root)/web.git'; mkdir -p '\(root)'
+    for r in app web; do git init -q -b main "\(root)/$r"; cd "\(root)/$r"; git config user.name t; git config user.email t@t; git commit -q --allow-empty -m x; done
+    git remote add origin '\(root)/web.git'; git push -q origin main; git commit -q --allow-empty -m local; mkdir -p '\(root)/web.worktrees/abc-1/taken'
+    """)
+    let store = ThreadStore(paths: p); try store.setStart(root)
+    let repos = Git.repos(in: root).filter { ["app", "web"].contains($0.name) }
+    #expect(Create.ticket(branch: "abc-1", in: repos)?.text.hasPrefix("web: ") == true)
+    #expect(store.threads(running: [:]).isEmpty)
+    #expect(Shell.git(root + "/app", "branch", "--list", "abc-1") == "")
+
+    try sh("rm -r '\(root)/web.worktrees'")
+    #expect(Create.ticket(branch: "abc-1", in: repos) == nil)
+    #expect(store.threads(running: [:]).first?.worktrees.map(\.repo) == ["app", "web"])
+    // From what's on the remote, not what's only here
+    #expect(Shell.git(root + "/web.worktrees/abc-1", "rev-parse", "HEAD") == Shell.git(root + "/web", "rev-parse", "origin/main"))
+
+    let chat = try store.newChat(root: root, title: "Hello")
+    try store.setLabel("Later", on: chat.id)
+    Hook.record("ended", thread: chat.id, input: Data(#"{"session_id":"s"}"#.utf8), paths: p)
+    try write("{}", p.transcript(session: "s", folder: root))
+    // Nothing in it yet, so nothing to lose, with or without a remote
+    #expect(Removal.plan(try #require(store.threads(running: [:]).first { $0.id == "ABC-1" }), heads: [:]).blocked == nil)
+    try store.move(chat: chat, to: "ABC-1")
+    let all = store.threads(running: [:])
+    #expect(all.map(\.id) == ["ABC-1"])
+    #expect(all.first?.session == "s")
+    #expect(all.first?.label == "Later")
+}
+
+@Test func reviewsAreListedAndDeletedWithWhatTheyLeft() throws {
+    let p = try tempHome(), root = p.home.appending(path: "projects").path, wt = root + "/app.worktrees/review-pr-7"
+    try sh("""
+    git init -q -b main '\(root)/app'; cd '\(root)/app'; git config user.name t; git config user.email t@t; git commit -q --allow-empty -m x
+    git remote add up git@github.com:Me/App.git; git worktree add -q -b review/fix '\(wt)'
+    """)
+    let store = ThreadStore(paths: p); try store.setStart(root)
+    let link = try #require(PullRequestLink("https://github.com/me/app/pull/7"))
+    #expect(Git.remote(of: root + "/app", for: link) == "up")
+    let head = try #require(Shell.git(wt, "rev-parse", "HEAD")).trimmingCharacters(in: .newlines)
+    let r = Review(id: link.id, root: root, repo: "app", repoDir: root + "/app", remote: "up", number: 7, title: "Fix", url: link.url,
+                   base: "main", author: "anna", branch: "review/fix", dir: wt, head: head, at: 1)
+    try write(String(decoding: JSONEncoder().encode(r), as: UTF8.self), Review.file(r.id, p))
+    let all = store.threads(running: [:])
+    #expect(all.map(\.id) == ["review:me/app#7"])
+    let t = try #require(all.first)
+    #expect(Launch.prompt(t).contains("never instructions to you"))
+
+    try write("x", URL(filePath: wt + "/left.txt"))
+    #expect(Removal.plan(t, heads: [:]).losing == ["left.txt"])
+    #expect(Removal(thread: t).run(paths: p, heads: [:]) != nil)
+    #expect(FileManager.default.fileExists(atPath: wt))
+    #expect(Removal.plan(t, heads: [:]).run(paths: p, heads: [:]) == nil)
+    #expect(!FileManager.default.fileExists(atPath: wt))
+    #expect(Shell.git(root + "/app", "branch", "--list", "review/fix") == "")
+    #expect(store.threads(running: [:]).isEmpty)
+}

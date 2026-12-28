@@ -41,6 +41,7 @@ struct RootView: View {
             case .conversation(let id):
                 if let s = model.sessions[id] { ConversationView(model: model, session: s, pin: pin) }
             case .label(let id): if let t = model.thread(id) { LabelView(model: model, thread: t) }
+            case .newTicket(let chat): NewTicketView(model: model, chat: chat.flatMap(model.thread))
             case .elsewhere(let t, let app): ElsewhereView(model: model, thread: t, app: app)
             }
         }
@@ -50,6 +51,12 @@ struct RootView: View {
         .overlay(alignment: .bottom) {
             if let p = model.problem {
                 Text(p).font(.system(size: 12)).foregroundStyle(.orange).lineLimit(2)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.raised))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.rule))
+                    .padding(.bottom, 44)
+            } else if let b = model.busy {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(b).font(.system(size: 12)) }
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Theme.raised))
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.rule))
@@ -104,6 +111,7 @@ struct FactsView: View {
     }
 
     private var place: String {
+        if let r = thread.review { return r.author.isEmpty ? r.repo : "\(r.repo) · by \(r.author)" }
         let branches = Set(thread.worktrees.map(\.branch))
         return branches.count == 1 ? "\(thread.detail) · \(branches.first!)" : thread.detail
     }
@@ -119,10 +127,10 @@ struct FactsView: View {
         }
             .buttonStyle(.plain).fixedSize().help(a.title)
     }
+}
 
-    private struct Tight: LabelStyle {
-        func makeBody(configuration c: Configuration) -> some View { HStack(spacing: 4) { c.icon.font(.system(size: 10)); c.title } }
-    }
+private struct Tight: LabelStyle {
+    func makeBody(configuration c: Configuration) -> some View { HStack(spacing: 4) { c.icon.font(.system(size: 10)); c.title } }
 }
 
 extension PullRequest {
@@ -153,12 +161,15 @@ struct ActionButtons: View {
     let model: AppModel
     let thread: Thread
     let prominent: Bool
+    /// Keeps each button in its column when there are no changes to open.
+    var inList = false
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(model.actions(for: thread).filter(\.hasButton)) { a in
                 IconButton(icon: a == .label && thread.label != nil ? "bookmark.fill" : a.icon, key: "⌘\(a.key)", help: a.title,
                            prominent: prominent, danger: a == .delete) { model.act(a, on: thread) }
+                if inList, a == .ticket, thread.places.isEmpty { SwiftUI.Color.clear.frame(width: 34, height: 1) }
             }
         }
     }
@@ -241,11 +252,17 @@ struct ConfirmView: View {
     private var message: String {
         let t = removal.thread
         if let why = removal.blocked { return why + " Commit and push, or discard it, first." }
+        if let r = t.review {
+            let lost = removal.losing
+            let list = lost.prefix(6).map { "• \($0)" }.joined(separator: "\n") + (lost.count > 6 ? "\n…and \(lost.count - 6) more" : "")
+            return "This deletes its worktree and the local branch \(r.branch). The pull request itself isn't touched."
+                + (lost.isEmpty ? "" : "\n\nLost with the worktree:\n\(list)")
+        }
         let running = model.sessions[t.id]?.running == true ? "Its Claude stops. " : ""
         let kept = "The conversation stays in Claude Code's history (claude --resume)."
         guard !t.worktrees.isEmpty else { return "\(running)It goes from Hangar. \(kept)" }
         let list = t.worktrees.map { "• \($0.repo): \($0.branch)" }.joined(separator: "\n")
-        return "\(running)This deletes these worktrees and their local branches:\n\(list)\n\nEverything in them is pushed. Files git ignores, like .env, go too. \(kept)"
+        return "\(running)This deletes these worktrees and their local branches:\n\(list)\n\nTheir commits are all pushed or on another branch. Files git ignores, like .env, go too. \(kept)"
     }
 }
 
@@ -314,6 +331,71 @@ struct LabelView: View {
     }
 }
 
+struct NewTicketView: View {
+    @Bindable var model: AppModel
+    /// The chat it's made from.
+    let chat: Thread?
+
+    var body: some View {
+        let has = model.ticketHas
+        VStack(spacing: 0) {
+            SearchField(icon: "tag", prompt: "Ticket ID, link, branch or a few words", text: $model.query)
+            Rectangle().fill(Theme.rule).frame(height: 1)
+            VStack(alignment: .leading, spacing: 5) {
+                if let t = model.ticket {
+                    HStack(spacing: 14) {
+                        Label(t.name, systemImage: "tag").labelStyle(Tight()).foregroundStyle(Theme.ink)
+                        Label(t.branch, systemImage: "arrow.triangle.branch").labelStyle(Tight())
+                    }
+                } else {
+                    Text("For example ABC-123 fix login, or a Linear or GitHub issue link")
+                }
+                if let chat { Text("“\(chat.title)” continues in the ticket. Its Claude restarts there.") }
+            }
+            .font(.system(size: 12)).foregroundStyle(Theme.quiet).lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20).padding(.vertical, 12)
+            Rectangle().fill(Theme.rule).frame(height: 1)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Repos").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.quiet)
+                            .padding(.horizontal, 12).padding(.vertical, 2)
+                        ForEach(Array(model.repos.enumerated()), id: \.element.dir) { i, r in
+                            let on = has.contains(r.dir) || model.picked.contains(r.dir)
+                            HStack(spacing: 12) {
+                                Image(systemName: on ? "checkmark.square.fill" : "square").font(.system(size: 14))
+                                    .foregroundStyle(on ? Theme.label : Theme.quiet).frame(width: 18)
+                                Text(r.name).font(.system(size: 14))
+                                if has.contains(r.dir) { Text("already in it").font(.system(size: 12)).foregroundStyle(Theme.quiet) }
+                                Spacer()
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(height: 34)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(i == model.highlighted ? Theme.selected : .clear))
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.pick(i) }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                        }
+                    }
+                    .padding(8)
+                }
+                .onChange(of: model.highlighted) { if model.repos.indices.contains(model.highlighted) { proxy.scrollTo(model.repos[model.highlighted].dir) } }
+            }
+            Rectangle().fill(Theme.rule).frame(height: 1)
+            HStack(spacing: 16) {
+                Hint(key: "⏎", what: "Create"); Hint(key: "⇥", what: "Pick repo"); Hint(key: "↑↓", what: "Move"); Hint(key: "esc", what: "Back")
+                Spacer()
+                Text("Makes a git worktree in each.").foregroundStyle(Theme.quiet)
+            }
+            .font(.system(size: 12))
+            .padding(.horizontal, 20)
+            .frame(height: 34)
+        }
+    }
+}
+
 /// The first thing Hangar shows, until it knows where to start.
 struct SetupView: View {
     let model: AppModel
@@ -353,12 +435,11 @@ struct SetupView: View {
 
 struct ListView: View {
     @Bindable var model: AppModel
-    private static let newRow = "new"
 
     var body: some View {
         let results = model.results
         VStack(spacing: 0) {
-            SearchField(icon: "magnifyingglass", prompt: "Search chats and tickets, or start a new chat", text: $model.query)
+            SearchField(icon: "magnifyingglass", prompt: "Search chats and tickets, start a new one, or paste a pull request", text: $model.query)
             Rectangle().fill(Theme.rule).frame(height: 1)
             ScrollViewReader { proxy in
                 ScrollView {
@@ -372,20 +453,20 @@ struct ListView: View {
                                     .padding(.top, i == 0 ? 2 : 10)
                                     .padding(.bottom, 2)
                             }
-                            row(i, icon: t.kind == .chat ? "bubble.left" : "tag", title: t.title, thread: t)
+                            row(i, icon: t.kind == .chat ? "bubble.left" : t.kind == .ticket ? "tag" : "eye", title: t.title, thread: t)
                         }
-                        if let title = model.newChatTitle {
-                            row(results.count, icon: "plus", title: "New chat: \(title)", thread: nil)
-                                .id(Self.newRow)
-                        } else if results.isEmpty, model.loaded {
+                        ForEach(Array(model.offers.enumerated()), id: \.element.id) { i, o in
+                            row(results.count + i, icon: o.icon, title: o.title, thread: nil)
+                        }
+                        if model.offers.isEmpty, results.isEmpty, model.loaded {
                             Text("No chats yet. Type a message to start one.").foregroundStyle(Theme.quiet).padding(12)
                         }
                     }
                     .padding(8)
                 }
                 .onChange(of: model.highlighted) {
-                    let r = model.results
-                    proxy.scrollTo(r.indices.contains(model.highlighted) ? r[model.highlighted].id : Self.newRow)
+                    let ids = model.results.map(\.id) + model.offers.map(\.id)
+                    if ids.indices.contains(model.highlighted) { proxy.scrollTo(ids[model.highlighted]) }
                 }
             }
             Rectangle().fill(Theme.rule).frame(height: 1)
@@ -393,7 +474,7 @@ struct ListView: View {
                 Hint(key: "⏎", what: "Open")
                 Hint(key: "↑↓", what: "Move"); Hint(key: "esc", what: model.query.isEmpty ? "Hide" : "Clear")
                 Spacer()
-                Hint(key: model.newChatTitle == nil ? "⌘N" : "⌘⏎", what: "New chat"); Hint(key: "⌘P", what: model.pinned ? "Unpin" : "Pin")
+                Hint(key: model.newChatTitle == nil ? "⌘N" : "⌘⏎", what: "New chat"); Hint(key: "⇧⌘N", what: "New ticket"); Hint(key: "⌘P", what: model.pinned ? "Unpin" : "Pin")
                 Hint(key: "⌘,", what: "Settings")
             }
             .font(.system(size: 12))
@@ -422,8 +503,8 @@ struct ListView: View {
             }
             if let thread {
                 // Lined up on the right, whether or not there's a repo with changes to open
-                ActionButtons(model: model, thread: thread, prominent: i == model.highlighted)
-                    .frame(width: 142, alignment: .trailing)
+                ActionButtons(model: model, thread: thread, prominent: i == model.highlighted, inList: true)
+                    .frame(width: 178, alignment: .trailing)
             }
         }
         .padding(.horizontal, 12)

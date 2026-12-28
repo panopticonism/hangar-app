@@ -1,6 +1,6 @@
 # Hangar for Mac
 
-Run several Claude Code sessions at once, from any app. Hangar is a search panel that opens with a shortcut: your chats and tickets, which Claude is waiting on you, and each Claude itself, right in the panel. Your editor is only for looking at the code.
+Run several Claude Code sessions at once, from any app. Hangar is a search panel that opens with a shortcut: your chats, tickets and reviews, which Claude is waiting on you, and each Claude itself, right in the panel. Your editor is only for looking at the code.
 
 ![Hangar's panel: chats and tickets grouped by what needs you, with their branches, pull requests, CI and shortcuts](docs/screenshot.png)
 
@@ -10,7 +10,8 @@ Run several Claude Code sessions at once, from any app. Hangar is a search panel
 - **At a glance:** who's waiting on you, plus each one's branch, pull request, CI, issue and uncommitted files.
 - **Labels:** park what you can't finish yet, like *Waiting on someone*. It moves to the bottom until its Claude asks you something.
 - **Changes in your editor:** side by side in VS Code, VSCodium, Cursor and Windsurf, or as a diff file in others.
-- **Tickets:** every git worktree in your start folder, grouped by the ticket in its branch name.
+- **Tickets:** type an ID or paste a Linear or GitHub issue, pick the repos, and Hangar makes a branch and worktree in each. A chat can become a ticket and keep its conversation.
+- **Reviews:** paste a pull request link. Claude reviews it in a worktree of its own and tells you what it found.
 
 Rather work in your editor? [Hangar for VS Code](https://github.com/panopticonism/hangar-plugin) is the alternative that lives in its sidebar.
 
@@ -19,9 +20,10 @@ Rather work in your editor? [Hangar for VS Code](https://github.com/panopticonis
 | | |
 | --- | --- |
 | ⇧⌥Space | Show or hide Hangar (or click its menu bar icon) |
-| ↑ ↓ ⏎, ⌘1–9 | Open a chat or ticket |
+| ↑ ↓ ⏎, ⌘1–9 | Open a chat, ticket or review |
 | ⌘⏎ | Start a chat with what you typed |
-| ⌘N | New empty chat |
+| ⌘N, ⇧⌘N | New empty chat, new ticket |
+| ⌘B | Make a chat a ticket |
 | ⌘K | From a conversation to the search, and back |
 | ⌘D, ⌘O | Open its changes, or its folder, in your editor |
 | ⌘G, ⌘T | Open its pull request, or its Linear or GitHub issue (with ⇧, the second one) |
@@ -35,7 +37,7 @@ Rather work in your editor? [Hangar for VS Code](https://github.com/panopticonis
 
 ## Install
 
-You need macOS 14 or later, Xcode 26 or later and [Claude Code](https://code.claude.com/docs). Pull requests and CI also need [`gh`](https://cli.github.com), signed in.
+You need macOS 14 or later, Xcode 26 or later and [Claude Code](https://code.claude.com/docs). Pull requests, reviews and CI also need [`gh`](https://cli.github.com), signed in.
 
 ```sh
 git clone https://github.com/panopticonism/hangar-app

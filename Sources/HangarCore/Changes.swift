@@ -77,13 +77,24 @@ public struct Removal: Sendable, Equatable {
     public var thread: Thread
     /// Why it can't be deleted.
     public var blocked: String?
+    /// What a review's worktree has that goes with it, often left by its Claude running the tests.
+    public var losing: [String] = []
 
     public static func plan(_ t: Thread, heads: [String: String]) -> Removal {
+        if let r = t.review { return Removal(thread: t, losing: losing(r, t, prHead: heads[r.dir])) }
         guard t.kind == .ticket else { return Removal(thread: t) }
         for w in t.worktrees {
             if let why = unsaved(w, prHead: heads[w.dir]) { return Removal(thread: t, blocked: why) }
         }
         return Removal(thread: t)
+    }
+
+    private static func losing(_ r: Review, _ t: Thread, prHead: String?) -> [String] {
+        guard !t.worktrees.isEmpty else { return [] }
+        var out = (Shell.git(r.dir, "status", "--porcelain") ?? "").split(separator: "\n").map { String($0.dropFirst(3)) }
+        let head = Shell.git(r.dir, "rev-parse", "HEAD")?.trimmingCharacters(in: .newlines) ?? ""
+        if head != r.head, head != prHead, (Shell.git(r.dir, "branch", "-r", "--contains", head) ?? "").isEmpty { out.append("Commits that aren't in the pull request") }
+        return out
     }
 
     /// Work in the worktree that exists nowhere else.
@@ -95,7 +106,9 @@ public struct Removal: Sendable, Equatable {
         // A merged PR's remote branch is often gone, but GitHub keeps the PR's commits
         if head == prHead { return nil }
         let remote = Shell.git(w.dir, "branch", "-r", "--contains", head) ?? ""
-        return remote.isEmpty ? "\(w.repo) has commits on \(w.branch) that aren't pushed." : nil
+        // Nothing of its own yet, or merged here
+        let elsewhere = (Shell.git(w.dir, "branch", "--contains", head, "--format=%(refname:short)") ?? "").split(separator: "\n").contains { $0 != w.branch && !$0.hasPrefix("(") }
+        return remote.isEmpty && !elsewhere ? "\(w.repo) has commits on \(w.branch) that aren't pushed." : nil
     }
 
     /// Its Claude has to have exited. Returns what went wrong, if anything.
@@ -110,9 +123,18 @@ public struct Removal: Sendable, Equatable {
                 _ = Shell.git(w.repoDir, "branch", "-D", "--", w.branch)
             }
         }
+        if let r = thread.review {
+            guard Self.losing(r, thread, prHead: heads[r.dir]) == losing else { return "Something in its worktree just changed, so nothing was deleted. Try again." }
+            if !thread.worktrees.isEmpty {
+                let done = Shell.run("git", ["-C", r.repoDir, "worktree", "remove"] + (losing.isEmpty ? [] : ["--force"]) + [r.dir])
+                guard done?.status == 0 else { return "Git couldn't remove \(r.dir): \(Create.why(done))" }
+            } else { _ = Shell.git(r.repoDir, "worktree", "prune") }
+            _ = Shell.git(r.repoDir, "branch", "-D", "--", r.branch)
+        }
         let file = thread.id.replacingOccurrences(of: "/", with: "_") + ".json"
         var files = [paths.status.appending(path: file)]
         if thread.kind == .chat { files.append(paths.chats.appending(path: "\(thread.id.dropFirst("chat:".count)).json")) }
+        if let r = thread.review { files.append(Review.file(r.id, paths)) }
         for f in files where FileManager.default.fileExists(atPath: f.path) {
             do { try FileManager.default.removeItem(at: f) } catch { return error.localizedDescription }
         }
