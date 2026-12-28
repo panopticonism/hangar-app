@@ -8,6 +8,9 @@ import HangarCore
 enum SelfTest {
     static let active = ProcessInfo.processInfo.environment["HANGAR_SCRIPT"] != nil
 
+    static var copied: (NSPasteboard) -> Void = { _ in }
+    private static let board = NSPasteboard(name: .init("hangar-selftest-copy"))
+
     static func run(panel: NSWindow, model: AppModel, statusItem: NSStatusItem) {
         guard let script = ProcessInfo.processInfo.environment["HANGAR_SCRIPT"] else { return }
         setvbuf(stdout, nil, _IOLBF, 0)
@@ -26,6 +29,9 @@ enum SelfTest {
                 case "states": print("states:", model.threads.map { "\($0.title): \($0.state)" }, "start:", model.start ?? "-")
                 case "query": model.query = arg
                 case "send": if let s = Sent(text: (try? String(contentsOfFile: arg, encoding: .utf8)) ?? "", app: "Slack") { model.receive(s) }
+                case "copy": board.clearContents(); if let i = NSImage(contentsOfFile: arg) { board.writeObjects([i]) } else { board.setString(arg, forType: .string) }
+                case "secret": board.declareTypes([.string, .init("org.nspasteboard.ConcealedType")], owner: nil); board.setString(arg, forType: .string)
+                case "open": copied(board); print(arg, "sent:", model.sent?.title ?? "-", "|", model.sent?.summary ?? "-", "| query:", model.query, "| both keys ok:", !HotKey.failed && !HotKey.sendFailed)
                 case "source": model.toggleSource(arg)
                 case "searchable": print("searchable:", model.searchable)
                 case "clip":

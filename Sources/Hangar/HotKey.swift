@@ -1,7 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// The shortcut that opens Hangar from any app. A system hot key, like Spotlight's: it needs no
+/// The shortcuts that open Hangar from any app, the second with what you've copied. System hot keys, like Spotlight's: they need no
 /// Accessibility permission and Hangar sees no other typing.
 @MainActor
 enum HotKey {
@@ -15,22 +15,39 @@ enum HotKey {
         set { UserDefaults.standard.set(newValue, forKey: "shortcut") }
     }
     static var onPress: () -> Void = {}
+    static var onSend: () -> Void = {}
+    static let sendLabel = "⇧⌘Space"
+    static var sends: Bool {
+        get { UserDefaults.standard.object(forKey: "sends") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "sends") }
+    }
     private(set) static var failed = false
-    private static var ref: EventHotKeyRef?
+    private(set) static var sendFailed = false
+    private static var refs: [EventHotKeyRef] = []
     private static var handler: EventHandlerRef?
 
     static func register() {
-        if let ref { UnregisterEventHotKey(ref) }
-        ref = nil
+        refs.forEach { UnregisterEventHotKey($0) }
+        refs = []
         if handler == nil {
             var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-            InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-                DispatchQueue.main.async { MainActor.assumeIsolated { HotKey.onPress() } }
+            InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+                var id = EventHotKeyID()
+                GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+                let send = id.id == 2
+                DispatchQueue.main.async { MainActor.assumeIsolated { send ? HotKey.onSend() : HotKey.onPress() } }
                 return noErr
             }, 1, &type, nil, &handler)
         }
         let k = choices[selected]
-        failed = RegisterEventHotKey(UInt32(k.code), UInt32(k.modifiers), EventHotKeyID(signature: 0x484E_4752, id: 1),
-                                     GetApplicationEventTarget(), 0, &ref) != noErr
+        failed = !add(1, k.code, k.modifiers)
+        sendFailed = sends && !add(2, kVK_Space, shiftKey | cmdKey)
+    }
+
+    private static func add(_ id: UInt32, _ code: Int, _ modifiers: Int) -> Bool {
+        var ref: EventHotKeyRef?
+        guard RegisterEventHotKey(UInt32(code), UInt32(modifiers), EventHotKeyID(signature: 0x484E_4752, id: id), GetApplicationEventTarget(), 0, &ref) == noErr, let ref else { return false }
+        refs.append(ref)
+        return true
     }
 }

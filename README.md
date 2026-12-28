@@ -7,8 +7,8 @@ Run several Claude Code sessions at once, from any app. Hangar is a search panel
 ## What it does
 
 - **Chats:** start a Claude by typing what you want, and come back to it any time. It's the real Claude Code, in a terminal.
-- **From any app:** select an error, a message or a file and press ⇧⌘Space. Hangar opens with it, and you say what to do with it or pick the conversation it belongs in.
-- **Search:** also finds what was said in your conversations and, if you like, in your MCP servers that can search, such as notes or meetings. Pick them in Settings, under *Also Search*.
+- **From any app:** copy an error, a message, a picture or a file and press ⇧⌘Space. Hangar opens with it, and you say what to do with it or pick the conversation it belongs in.
+- **Search:** also finds what was said in your conversations and, if you like, in your MCP servers that can search, such as notes or meetings. Pick them in Settings, under *Include in Search*.
 - **At a glance:** who's waiting on you, plus each one's branch, pull request, CI, issue and uncommitted files.
 - **In the menu bar:** the icon lights up with a count, green when a Claude has finished and orange when one is asking you something.
 - **Names:** tickets are named after what they're about, with the ID in a tag, and you can rename anything.
@@ -26,7 +26,7 @@ Rather work in your editor? [Hangar for VS Code](https://github.com/panopticonis
 | | |
 | --- | --- |
 | ⇧⌥Space | Show or hide Hangar (or click its menu bar icon) |
-| ⇧⌘Space | Send what's selected in any app to Hangar (also under *Services* in the app's menu) |
+| ⇧⌘Space | Open Hangar with what you've copied |
 | ⌘V | In the search: take a copied picture, file or several lines along |
 | ↑ ↓ ⏎, ⌘1–9 | Open a chat, ticket or review |
 | ⇥ | Attach a search result from an MCP server |

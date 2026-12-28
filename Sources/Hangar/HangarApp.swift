@@ -50,6 +50,7 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.showSettings = { [weak self] in self?.openSettings() }
         model.askForFolder = { [weak self] in self?.askForFolder($0) }
         HotKey.onPress = { [weak self] in self?.panel.toggle() }
+        HotKey.onSend = { [weak self] in self?.openWithCopy(.general) }
         HotKey.register()
         lastApp = NSWorkspace.shared.frontmostApplication
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
@@ -61,11 +62,24 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.begin()
         panel.show()
         #if DEBUG
+        SelfTest.copied = { [weak self] in self?.openWithCopy($0) }
         SelfTest.run(panel: panel.window, model: model, statusItem: statusItem)
         #endif
     }
 
-    /// "Send to Hangar" in every app's Services menu, or its shortcut there: see Info.plist.
+    private var lastCopy: Int?
+
+    /// Brings what you last copied, unless it already did.
+    func openWithCopy(_ pb: NSPasteboard) {
+        let app = NSWorkspace.shared.frontmostApplication
+        // Password managers mark what they copy
+        let secret = pb.types?.contains { ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"].contains($0.rawValue) } == true
+        if pb.changeCount != lastCopy, !secret, let s = Sent(pb, app: app == .current ? nil : app?.localizedName, paths: .current) { model.receive(s) }
+        lastCopy = pb.changeCount
+        panel.show()
+    }
+
+    /// "Send to Hangar" in every app's Services menu: see Info.plist.
     @objc func sendToHangar(_ pb: NSPasteboard, userData _: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
         // macOS has made Hangar the active app by now
         guard let s = Sent(pb, app: lastApp?.localizedName, paths: .current) else {
@@ -172,6 +186,9 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let sub = NSMenuItem(title: HotKey.failed ? "Open Hangar With (\(HotKey.choices[HotKey.selected].label) is taken by another app)" : "Open Hangar With: \(HotKey.choices[HotKey.selected].label)", action: nil, keyEquivalent: "")
         sub.submenu = shortcuts
         menu.addItem(sub)
+        let send = item("Open With What You Copied: \(HotKey.sendLabel)\(HotKey.sendFailed ? " (taken by another app)" : "")", #selector(toggleSend))
+        send.state = HotKey.sends ? .on : .off
+        menu.addItem(send)
         let editors = NSMenu()
         for e in Editor.installed {
             let it = item(e.name, #selector(pickEditor(_:)))
@@ -191,7 +208,7 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if search.items.isEmpty { search.addItem(NSMenuItem(title: "No MCP servers in Claude Code", action: nil, keyEquivalent: "")) }
         let on = search.items.filter { $0.state == .on }.map(\.title)
-        let also = NSMenuItem(title: on.isEmpty ? "Also Search" : "Also Search: \(on.joined(separator: ", "))", action: nil, keyEquivalent: "")
+        let also = NSMenuItem(title: on.isEmpty ? "Include in Search" : "Include in Search: \(on.joined(separator: ", "))", action: nil, keyEquivalent: "")
         also.submenu = search
         menu.addItem(also)
         let login = item("Open at Login", #selector(toggleLogin))
@@ -227,6 +244,7 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func chooseStart() { model.chooseStart() }
     @objc private func openPanel() { panel.show() }
     @objc private func pickShortcut(_ sender: NSMenuItem) { HotKey.selected = sender.tag; HotKey.register() }
+    @objc private func toggleSend() { HotKey.sends.toggle(); HotKey.register() }
     @objc private func pickEditor(_ sender: NSMenuItem) { UserDefaults.standard.set(sender.representedObject as? String, forKey: "editor") }
     @objc private func pickSource(_ sender: NSMenuItem) { if let name = sender.representedObject as? String { model.toggleSource(name) } }
     @objc private func toggleLogin() {
