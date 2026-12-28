@@ -92,39 +92,44 @@ struct FactsView: View {
     /// Whether the shortcuts are about this one now.
     let keys: Bool
 
-    /// With several repos, each gets a line of its own under the rest.
-    enum Part { case summary, repos }
+    /// Tags go right after the title, everywhere. With several repos, each gets a line of its own under the rest.
+    enum Part { case tags, summary, repos }
     var part = Part.summary
 
     var body: some View {
-        Group { if part == .repos { repos } else { summary } }
+        Group { switch part { case .tags: tags; case .summary: summary; case .repos: repos } }
             .font(.system(size: 11.5))
             .foregroundStyle(Theme.quiet)
             .lineLimit(1)
     }
 
-    private var summary: some View {
-        let changes = model.changes(of: thread)
-        let onLines = thread.hasRepoLines ? Set(thread.worktrees.compactMap { model.pullRequests[$0.dir]?.url }) : []
-        return HStack(spacing: 12) {
+    private var tags: some View {
+        HStack(spacing: 12) {
             if thread.kind == .review {
                 Text("Review").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.label)
                     .padding(.horizontal, 6).padding(.vertical, 1)
                     .background(RoundedRectangle(cornerRadius: 4).fill(Theme.label.opacity(0.16)))
                     .fixedSize()
             }
+            // Without an issue to open, the ID still has to be somewhere
+            if thread.kind == .ticket, thread.title != thread.id, !model.issues(of: thread).contains(where: { [thread.id, "#\(thread.id)"].contains($0.label) }) {
+                Label(thread.id, systemImage: "tag").labelStyle(Tight()).fixedSize()
+            }
+            ForEach(model.issues(of: thread)) { i in link(.issue(i)) { Label(i.label, systemImage: "tag").labelStyle(Tight()) } }
+            if let l = thread.label {
+                link(.label) { Label(l, systemImage: "bookmark.fill").labelStyle(Tight()).foregroundStyle(Theme.label) }
+            }
+        }
+    }
+
+    private var summary: some View {
+        let changes = model.changes(of: thread)
+        let onLines = thread.hasRepoLines ? Set(thread.worktrees.compactMap { model.pullRequests[$0.dir]?.url }) : []
+        return HStack(spacing: 12) {
             if !thread.hasRepoLines {
                 Label(place, systemImage: thread.worktrees.isEmpty && thread.checkout == nil ? "folder" : "arrow.triangle.branch")
                     .labelStyle(Tight()).layoutPriority(-1)
             }
-            if let l = thread.label {
-                link(.label) { Label(l, systemImage: "bookmark.fill").labelStyle(Tight()).foregroundStyle(Theme.label) }
-            }
-            // Without an issue to open, the ID still has to be somewhere
-            if thread.kind == .ticket, thread.title != thread.id, !model.issues(of: thread).contains(where: { [thread.id, "#\(thread.id)"].contains($0.label) }) {
-                Label(thread.id, systemImage: "tag").labelStyle(Tight())
-            }
-            ForEach(model.issues(of: thread)) { i in link(.issue(i)) { Label(i.label, systemImage: "tag").labelStyle(Tight()) } }
             ForEach(model.pullRequests(of: thread).filter { !onLines.contains($0.url) }) { pullRequest($0) }
             if changes > 0, !thread.hasRepoLines { changed(changes) }
         }
@@ -595,15 +600,17 @@ struct ListView: View {
         HStack(spacing: 12) {
             Image(systemName: icon).font(.system(size: 13)).foregroundStyle(Theme.quiet).frame(width: 18)
             VStack(alignment: .leading, spacing: 4) {
-                if let thread, thread.hasRepoLines {
-                    HStack(spacing: 14) {
-                        Text(title).font(.system(size: 14)).lineLimit(1)
-                        FactsView(model: model, thread: thread, keys: i == model.highlighted)
-                    }
-                    FactsView(model: model, thread: thread, keys: i == model.highlighted, part: .repos).padding(.top, 2)
-                } else {
+                let keys = i == model.highlighted
+                HStack(spacing: 14) {
                     Text(title).font(.system(size: 14)).lineLimit(1)
-                    if let thread { FactsView(model: model, thread: thread, keys: i == model.highlighted) }
+                    if let thread {
+                        FactsView(model: model, thread: thread, keys: keys, part: .tags)
+                        if thread.hasRepoLines { FactsView(model: model, thread: thread, keys: keys) }
+                    }
+                }
+                if let thread {
+                    if thread.hasRepoLines { FactsView(model: model, thread: thread, keys: keys, part: .repos).padding(.top, 2) }
+                    else { FactsView(model: model, thread: thread, keys: keys) }
                 }
             }
             Spacer(minLength: 8)
@@ -652,8 +659,16 @@ struct ConversationView: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Circle().fill((session.running ? t?.state ?? .idle : .stopped).color).frame(width: 8, height: 8)
-                Text(t?.title ?? "New chat").font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                if let t { FactsView(model: model, thread: t, keys: true) }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 14) {
+                        Text(t?.title ?? "New chat").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        if let t {
+                            FactsView(model: model, thread: t, keys: true, part: .tags)
+                            if t.hasRepoLines { FactsView(model: model, thread: t, keys: true) }
+                        }
+                    }
+                    if let t, !t.hasRepoLines { FactsView(model: model, thread: t, keys: true) }
+                }
                 Spacer()
                 if let t { ActionButtons(model: model, thread: t, prominent: true) }
                 Button { model.toggleSearch() } label: {
