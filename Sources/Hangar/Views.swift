@@ -719,6 +719,20 @@ struct ConversationView: View {
         let t = model.thread(session.id)
         VStack(spacing: 0) {
             HStack(spacing: 10) {
+                Button { model.toggleSearch() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chevron.left").font(.system(size: 12, weight: .semibold))
+                        Text("⌘K").font(.system(size: 12, weight: .medium))
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(SwiftUI.Color.white.opacity(0.08)))
+                    .contentShape(Rectangle())
+                }
+                .fixedSize()
+                .help("Back to the list. Claude keeps running.")
+                .accessibilityLabel("Back to the list")
+                .padding(.trailing, 4)
                 Circle().fill((session.running ? t?.state ?? .idle : .stopped).color).frame(width: 8, height: 8)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .letters, spacing: 14) {
@@ -733,9 +747,6 @@ struct ConversationView: View {
                 Spacer()
                 if let t { ActionButtons(model: model, thread: t, prominent: true) }
                 NextButton(model: model)
-                Button { model.toggleSearch() } label: {
-                    HStack(spacing: 5) { Text("⌘K").fontWeight(.medium); Text("Search").foregroundStyle(Theme.quiet) }.font(.system(size: 12))
-                }
                 Button(action: pin) {
                     Image(systemName: model.pinned ? "pin.fill" : "pin")
                         .foregroundStyle(model.pinned ? SwiftUI.Color(nsColor: Theme.accent) : Theme.quiet)
@@ -749,7 +760,7 @@ struct ConversationView: View {
             if let t, t.hasRepoLines {
                 FactsView(model: model, thread: t, keys: true, part: .repos)
                     .buttonStyle(.plain)
-                    .padding(.leading, 34).padding(.trailing, 16)
+                    .padding(.leading, 98).padding(.trailing, 16)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: t.repoLinesHeight, alignment: .top)
             }
