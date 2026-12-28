@@ -1,0 +1,35 @@
+# Pushing an annotated version tag (git tag -a v1.2.3, then git push origin v1.2.3) publishes a release
+# with the app. The tag's message becomes the release notes.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the version
+        run: |
+          version=$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::Tag $GITHUB_REF_NAME, but Info.plist says $version"; exit 1; }
+          # The checkout has only the commit, not the tag's message
+          git fetch --force --depth 1 origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          [ "$(git cat-file -t "$GITHUB_REF_NAME")" = tag ] || { echo "::error::$GITHUB_REF_NAME has no message: make it with git tag -a"; exit 1; }
+          git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - run: swift test
+      - run: scripts/build-app.sh --zip
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" build/Hangar.zip --title "Hangar $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag

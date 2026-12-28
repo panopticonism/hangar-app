@@ -1,10 +1,13 @@
 #!/bin/bash
 # Builds Hangar.app into build/. With --install, also copies it to ~/Applications.
+# With --zip, builds it for Apple silicon and Intel and packs it as build/Hangar.zip.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-swift build -c release --product Hangar
-BIN="$(swift build -c release --show-bin-path)"
+FLAGS=(-c release)
+if [[ "${1:-}" == "--zip" ]]; then FLAGS+=(--arch arm64 --arch x86_64); fi
+swift build "${FLAGS[@]}" --product Hangar
+BIN="$(swift build "${FLAGS[@]}" --show-bin-path)"
 
 APP=build/Hangar.app
 rm -rf "$APP.new"
@@ -18,6 +21,12 @@ codesign --force --sign - --identifier local.hangar.app "$APP.new"
 rm -rf "$APP"
 mv "$APP.new" "$APP"
 echo "Built $APP"
+
+if [[ "${1:-}" == "--zip" ]]; then
+  rm -f build/Hangar.zip
+  ditto -c -k --keepParent "$APP" build/Hangar.zip
+  echo "Packed build/Hangar.zip"
+fi
 
 if [[ "${1:-}" == "--install" ]]; then
   DEST="$HOME/Applications/Hangar.app"

@@ -41,15 +41,27 @@ Rather work in your editor? [Hangar for VS Code](https://github.com/panopticonis
 
 ## Install
 
-You need macOS 14 or later, Xcode 26 or later and [Claude Code](https://code.claude.com/docs). Pull requests, reviews and CI also need [`gh`](https://cli.github.com), signed in.
+```sh
+curl -fsSL https://raw.githubusercontent.com/panopticonism/hangar-app/main/scripts/install.sh | bash
+```
+
+This puts the latest release in `~/Applications`. Run it again to update.
+
+You need macOS 14 or later and [Claude Code](https://code.claude.com/docs). Pull requests, reviews and CI also need [`gh`](https://cli.github.com), signed in.
+
+You can also download `Hangar.zip` from [Releases](https://github.com/panopticonism/hangar-app/releases). macOS then asks you to allow it once, under System Settings → Privacy & Security → *Open Anyway*.
+
+The first time, Hangar asks where to start: the folder your repos are in, or a single repo.
+
+## Build it yourself
+
+With Xcode 26 or later:
 
 ```sh
 git clone https://github.com/panopticonism/hangar-app
 cd hangar-app
-scripts/build-app.sh --install   # ~/Applications/Hangar.app
+scripts/build-app.sh --install
 ```
-
-The first time, Hangar asks where to start: the folder your repos are in, or a single repo.
 
 `swift test` runs the tests.
 
