@@ -107,7 +107,7 @@ struct FactsView: View {
             ForEach(prs) { p in
                 link(.pullRequest(p)) {
                     HStack(spacing: 5) {
-                        Label(String("#\(p.number)"), systemImage: "arrow.triangle.pull").labelStyle(Tight())
+                        Label(prs.count > 1 ? "\(repo(of: p)) #\(String(p.number))" : String("#\(p.number)"), systemImage: "arrow.triangle.pull").labelStyle(Tight())
                         if let ci = p.ci { Image(systemName: ci.icon).foregroundStyle(ci.color); Text(ci.label).foregroundStyle(ci.color) } else { Text(p.word) }
                     }
                 }
@@ -121,10 +121,17 @@ struct FactsView: View {
         .lineLimit(1)
     }
 
+    private func repo(of p: PullRequest) -> String {
+        thread.worktrees.first { model.pullRequests[$0.dir]?.url == p.url }?.repo ?? p.url.pathComponents.dropFirst(2).first ?? ""
+    }
+
     private var place: String {
         if let r = thread.review { return r.author.isEmpty ? r.repo : "\(r.repo) · by \(r.author)" }
         let branches = Set(thread.worktrees.map(\.branch))
-        return branches.count == 1 ? "\(thread.detail) · \(branches.first!)" : thread.detail
+        guard branches.count == 1 else { return thread.detail }
+        // The repos are named with their pull requests then
+        let named = Set(thread.worktrees.compactMap { model.pullRequests[$0.dir]?.url })
+        return named.count > 1 && named.count == thread.worktrees.count ? branches.first! : "\(thread.detail) · \(branches.first!)"
     }
 
     private func link(_ a: Action, @ViewBuilder label: () -> some View) -> some View {

@@ -9,7 +9,11 @@ enum Shell {
     static func run(_ tool: String, _ args: [String], in dir: String? = nil, timeout: TimeInterval? = nil) -> Result? {
         // Apps opened from Finder have neither Homebrew nor ~/.local/bin on their PATH
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let path = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+        var path = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+        #if DEBUG
+        // A stand-in for gh, for pictures and tests
+        if let tools = ProcessInfo.processInfo.environment["HANGAR_TOOLS"] { path.insert(tools, at: 0) }
+        #endif
         guard let exe = path.map({ "\($0)/\(tool)" }).first(where: FileManager.default.isExecutableFile) else { return nil }
         let p = Process(), out = Pipe(), err = Pipe()
         p.executableURL = URL(filePath: exe)
