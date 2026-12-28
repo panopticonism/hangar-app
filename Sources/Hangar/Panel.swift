@@ -55,7 +55,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    func toggle() { panel.isVisible && panel.isKeyWindow ? hide() : show() }
+    func toggle() { panel.isKeyWindow && panel.occlusionState.contains(.visible) ? hide() : show() }
 
     /// A click on the menu bar icon has already closed an unpinned panel by the time it's handled.
     func toggleFromMenuBar() { if Date().timeIntervalSince(hiddenAt) > 0.3 { toggle() } }
@@ -67,7 +67,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         // A scripted run stays out of your way: off the screen, without the keyboard
         if SelfTest.active { panel.setFrameOrigin(NSPoint(x: -4000, y: 0)); panel.orderBack(nil); return }
         #endif
-        panel.makeKeyAndOrderFront(nil)
+        // Hangar isn't the active app, so a pinned panel would otherwise stay behind the one that is
+        panel.orderFrontRegardless()
+        panel.makeKey()
     }
 
     func hide() {
