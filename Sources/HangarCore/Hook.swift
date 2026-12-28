@@ -14,7 +14,10 @@ public enum Hook {
         return (try? JSONSerialization.data(withJSONObject: ["hooks": hooks], options: .withoutEscapingSlashes)).map { String(decoding: $0, as: UTF8.self) }
     }
 
-    struct Input: Decodable { var session_id: String?, notification_type: String?, message: String? }
+    struct Input: Decodable { var session_id: String?, hook_event_name: String?, tool_name: String?, notification_type: String?, message: String? }
+
+    /// The notifications that wait for you; the others only tell you something.
+    static let waits: Set<String?> = ["permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input", "quota_auto_resume_stale"]
 
     /// A shell command that has run, and what it printed.
     private static func finishedCommand(_ input: Data) -> (String, String)? {
@@ -29,8 +32,7 @@ public enum Hook {
     public static func record(_ state: String, thread: String, input: Data, paths: Paths) {
         guard events.values.contains(state) else { return }
         let i = try? JSONDecoder().decode(Input.self, from: input)
-        // Sent after a minute without an answer, or after signing in: not a question
-        if state == "needs-input", ["idle_prompt", "auth_success"].contains(i?.notification_type)
+        if state == "needs-input", i?.notification_type != nil && !waits.contains(i?.notification_type)
             || i?.notification_type == nil && i?.message?.localizedCaseInsensitiveContains("waiting for your input") == true { return }
         let file = paths.status.appending(path: thread.replacingOccurrences(of: "/", with: "_") + ".json")
         let last = try? JSONDecoder().decode(StatusRecord.self, from: Data(contentsOf: file))
@@ -41,8 +43,19 @@ public enum Hook {
         let session = i?.session_id ?? ""
         // After /clear or a resume, the old session's end can come after the new one's start
         if state == "ended", !session.isEmpty, !known.isEmpty, session != known { return }
-        let value: [String: Any] = ["thread": thread, "state": state, "session": session.isEmpty ? known : session, "at": Int(Date().timeIntervalSince1970)]
+        let now = Date().timeIntervalSince1970.rounded(.down)
+        let going = ["working", "needs-input"].contains(last?.state) && i?.hook_event_name != "UserPromptSubmit"
+        var r = StatusRecord(thread: thread, state: state, session: session.isEmpty ? known : session, at: now)
+        r.turn = going ? last?.turn ?? now : now
+        r.since = state == "working" ? r.turn : now
+        r.tool = i?.hook_event_name == "PreToolUse" ? i?.tool_name : nil
+        if state == "needs-input" {
+            // A question and an approval send the same notification
+            r.tool = last?.tool
+            r.asks = ![nil, "permission_prompt"].contains(i?.notification_type) || r.tool == "AskUserQuestion"
+            if last?.state == state { r.since = last?.since ?? now }
+        }
         try? FileManager.default.createDirectory(at: paths.status, withIntermediateDirectories: true)
-        try? JSONSerialization.data(withJSONObject: value).write(to: file, options: .atomic)
+        try? JSONEncoder().encode(r).write(to: file, options: .atomic)
     }
 }

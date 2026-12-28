@@ -26,16 +26,57 @@ extension AgentState {
         }
     }
     var label: String {
-        switch self { case .needsInput: "Waiting on you"; case .working: "Working"; case .idle: "Idle"; case .stopped: "" }
+        switch self { case .needsInput: "Approval"; case .working: "Working"; case .idle: "Idle"; case .stopped: "" }
     }
 }
 
 extension Thread {
     var color: SwiftUI.Color { ready ? .green : state.color }
-    var word: String { ready ? "Ready" : state.label }
+    var word: String { ready ? "Ready" : asks ? "Asks" : state.label }
+    var icon: String {
+        if ready { return "checkmark" }
+        switch state { case .needsInput: return asks ? "questionmark" : "hand.raised.fill"; case .working: return "ellipsis"; default: return "circle.fill" }
+    }
+    /// Whether it's your turn.
+    var isYours: Bool { ready || state == .needsInput }
     var hasRepoLines: Bool { worktrees.count > 1 }
     /// How much taller those make it.
     var repoLinesHeight: CGFloat { hasRepoLines ? CGFloat(worktrees.count) * 20 : 0 }
+}
+
+/// What its Claude is doing and for how long, in a column of its own. Only what's yours to do stands out.
+struct StatusView: View {
+    let thread: Thread
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if thread.state != .stopped {
+                HStack(spacing: 5) {
+                    Image(systemName: thread.icon).font(.system(size: thread.icon == "circle.fill" ? 5 : 9.5, weight: .bold)).frame(width: 12)
+                    Text(thread.word).font(.system(size: 11.5, weight: thread.isYours ? .semibold : .regular))
+                }
+                .foregroundStyle(thread.isYours || thread.state == .working ? thread.color : Theme.quiet)
+                .padding(.leading, 6).padding(.trailing, 8)
+                .frame(height: 20)
+                .background(RoundedRectangle(cornerRadius: 5).fill(thread.isYours ? thread.color.opacity(0.16) : .clear))
+                .fixedSize()
+            }
+            Spacer(minLength: 0)
+            let at = thread.since ?? thread.at
+            if at.timeIntervalSince1970 > 0 {
+                TimelineView(.periodic(from: .now, by: 30)) { now in
+                    Text(Self.short(now.date.timeIntervalSince(at))).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Theme.quiet)
+                }
+                .help(at.formatted(date: .abbreviated, time: .shortened))
+            }
+        }
+        .frame(width: 124)
+    }
+
+    static func short(_ seconds: TimeInterval) -> String {
+        let m = Int(seconds) / 60
+        return m < 1 ? "now" : m < 60 ? "\(m)m" : m < 1440 ? "\(m / 60)h" : m < 10080 ? "\(m / 1440)d" : "\(m / 10080)w"
+    }
 }
 
 struct RootView: View {
@@ -627,16 +668,7 @@ struct ListView: View {
                 }
             }
             Spacer(minLength: 8)
-            if let t = thread, t.state != .stopped {
-                HStack(spacing: 6) {
-                    Circle().fill(t.color).frame(width: 7, height: 7)
-                    Text(t.word).foregroundStyle(t.state == .needsInput || t.ready ? t.color : Theme.quiet)
-                }
-                .font(.system(size: 12))
-                .fixedSize()
-            } else if let at = thread?.at, at.timeIntervalSince1970 > 0 {
-                Text(at, format: .relative(presentation: .named)).font(.system(size: 12)).foregroundStyle(Theme.quiet).fixedSize()
-            }
+            if let thread { StatusView(thread: thread) }
             if let thread {
                 // Lined up on the right, whether or not there's a repo with changes to open
                 ActionButtons(model: model, thread: thread, prominent: i == model.highlighted, inList: true)

@@ -45,6 +45,10 @@ public struct Thread: Identifiable, Sendable, Equatable {
     public var review: Review?
     /// Its Claude has finished what you asked, and you haven't looked yet.
     public var ready = false
+    /// It waits for an answer to a question, rather than for an approval.
+    public var asks = false
+    /// Since when it has been waiting, ready or working.
+    public var since: Date?
     /// Its pull requests are all merged or closed.
     public var finished = false
     /// For a ticket without worktrees: the branch to use, and what was typed to start it.
@@ -68,7 +72,19 @@ struct ChatRecord: Codable {
     var session: String?
     var at: Double?
 }
-struct StatusRecord: Decodable { var thread: String; var state: String; var session: String?; var at: Double? }
+struct StatusRecord: Codable {
+    var thread: String
+    var state: String
+    var session: String?
+    var at: Double?
+    /// When it got into this state; for "working", when you last sent it something.
+    var since: Double?
+    var turn: Double?
+    /// The tool it's about to use.
+    var tool: String?
+    /// Whether it waits for an answer, rather than an approval.
+    var asks: Bool?
+}
 struct Settings: Codable { var start: String? }
 
 /// Reads chats and tickets from Hangar's files, git and the running Claudes.
@@ -161,9 +177,30 @@ public final class ThreadStore: @unchecked Sendable {
             out[i].title = out[i].name ?? out[i].title
             if out[i].kind != .ticket { out[i].name = out[i].title }
             out[i].label = labels[out[i].id]
-            out[i].ready = out[i].pid != nil && status[out[i].id]?.state == "done"
+            guard out[i].pid != nil, let s = status[out[i].id] else { continue }
+            out[i].ready = s.state == "done"
+            if [.working, .needsInput].contains(out[i].state), let session = out[i].session,
+               Self.isCancelled(paths.transcript(session: session, folder: out[i].folder), since: s.at ?? 0) { out[i].state = .idle }
+            out[i].asks = out[i].state == .needsInput && s.asks == true
+            if out[i].ready || out[i].state != .idle { out[i].since = (s.since ?? s.at).map { Date(timeIntervalSince1970: $0) } }
         }
         return out
+    }
+
+    /// Whether you stopped its Claude with Esc, which no hook reports.
+    static func isCancelled(_ transcript: URL, since: Double) -> Bool {
+        guard let h = try? FileHandle(forReadingFrom: transcript) else { return false }
+        defer { try? h.close() }
+        guard let size = try? h.seekToEnd(), (try? h.seek(toOffset: size - min(size, 1 << 16))) != nil, let data = try? h.readToEnd() else { return false }
+        for line in data.split(separator: UInt8(ascii: "\n")).reversed() {
+            guard let j = try? JSONSerialization.jsonObject(with: line) as? [String: Any], ["user", "assistant"].contains(j["type"] as? String),
+                  j["isSidechain"] as? Bool != true else { continue }
+            let content = (j["message"] as? [String: Any])?["content"]
+            let text = content as? String ?? (content as? [[String: Any]])?.first?["text"] as? String ?? ""
+            let at = (j["timestamp"] as? String).flatMap { try? Date($0, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
+            return text.hasPrefix("[Request interrupted by user") && (at?.timeIntervalSince1970 ?? 0) >= since
+        }
+        return false
     }
 
     /// Your own names, by chat, ticket or review.

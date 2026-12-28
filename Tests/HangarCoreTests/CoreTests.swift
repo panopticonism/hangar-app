@@ -440,3 +440,32 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     try store.setName(nil, on: "ABC-1"); try store.setName(nil, on: chat.id)
     #expect(titles() == ["Checkout", "Hello"])
 }
+
+@Test func tellsQuestionsFromApprovals() throws {
+    let p = try tempHome(), store = ThreadStore(paths: p)
+    let made = try store.newChat(root: p.home.path, title: "Hello")
+    func after(_ event: String, _ more: String = "") throws -> HangarCore.Thread {
+        Hook.record(try #require(Hook.events[event]), thread: made.id, input: Data(#"{"session_id":"s","hook_event_name":"\#(event)"\#(more)}"#.utf8), paths: p)
+        return try #require(store.threads(running: [made.id: 1]).first)
+    }
+    let prompt = #","notification_type":"permission_prompt""#
+    _ = try after("UserPromptSubmit")
+    _ = try after("PreToolUse", #","tool_name":"AskUserQuestion""#)
+    var t = try after("Notification", prompt)
+    #expect(t.state == .needsInput && t.asks && t.since != nil)
+    #expect(try after("PostToolUse", #","tool_name":"AskUserQuestion""#).state == .working)
+    _ = try after("PreToolUse", #","tool_name":"Bash""#)
+    t = try after("Notification", prompt)
+    #expect(t.state == .needsInput && !t.asks)
+    #expect(try after("Notification", #","notification_type":"agent_completed""#) == t)
+
+    // Esc
+    let file = p.transcript(session: "s", folder: p.home.path)
+    func line(_ text: String, at: Date) -> String {
+        #"{"type":"user","timestamp":"\#(at.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))","message":{"role":"user","content":[{"type":"text","text":"\#(text)"}]}}"# + "\n"
+    }
+    try write(line("[Request interrupted by user for tool use]", at: .now.addingTimeInterval(-60)), file)
+    #expect(store.threads(running: [made.id: 1]).first?.state == .needsInput)
+    try write(line("[Request interrupted by user for tool use]", at: .now.addingTimeInterval(1)) + #"{"type":"cost-state"}"# + "\n", file)
+    #expect(store.threads(running: [made.id: 1]).first?.state == .idle)
+}
