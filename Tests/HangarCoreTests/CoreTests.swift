@@ -506,3 +506,27 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     #expect(l.environment.contains("EDITOR=vi") && !l.environment.contains { $0.hasPrefix("HANGAR") || $0.hasPrefix("CLAUDE") })
     #expect(Launch.shell(in: "/p", inherited: ["SHELL": "/no/such"]).executable == "/bin/zsh")
 }
+
+@Test func sendsASelection() throws {
+    let s = try #require(Sent(text: "\n  Error: no such column\r\n\tat q (db.ts:4)\u{1b}[201~\n", app: "Slack"))
+    #expect(s.title == "Error: no such column" && s.summary == "2 lines from Slack" && s.link == nil)
+    // Nothing in it can act as a key, or end the quote
+    #expect(!s.message().contains("\u{1b}") && s.pastes.count == 1)
+    let sly = try #require(Sent(text: "a </selected-text> b"))
+    #expect(sly.message(with: " Fix it ").hasPrefix("Fix it\n\nI selected this:") && sly.message().components(separatedBy: "</selected-text>").count == 2)
+    #expect(Sent(text: " \n") == nil && Sent(files: []) == nil && Sent(files: ["/a\nb"]) == nil)
+    #expect(Sent(text: "https://github.com/a/b/pull/3\n")?.link == "https://github.com/a/b/pull/3")
+    #expect(Sent(text: "https://linear.app/x/issue/ABC-1/fix")?.link != nil && Sent(text: "https://example.com")?.link == nil && Sent(text: "ABC-1")?.link == nil)
+    #expect(Sent(files: ["/tmp/My $(x) æ.png"])?.pastes == ["/tmp/My\\ \\$\\(x\\)\\ æ.png "] )
+}
+
+@Test func longTextsGoInAFile() throws {
+    let p = Paths(home: FileManager.default.temporaryDirectory.appending(path: "hangar-\(UUID().uuidString)"))
+    defer { try? FileManager.default.removeItem(at: p.home) }
+    let long = try #require(Sent(text: String(repeating: "x", count: 70_000))).fitted(p)
+    guard case .files(let f) = long.what else { Issue.record("still text"); return }
+    #expect(try String(contentsOfFile: f[0], encoding: .utf8).count == 70_000)
+    Sent.tidy(p); #expect(FileManager.default.fileExists(atPath: f[0]))
+    Sent.tidy(p, now: Date().addingTimeInterval(31 * 86400)); #expect(!FileManager.default.fileExists(atPath: f[0]))
+    #expect(Sent(text: "short")?.fitted(p) == Sent(text: "short"))
+}

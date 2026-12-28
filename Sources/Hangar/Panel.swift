@@ -16,6 +16,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     var window: NSWindow { panel }
     /// Opens the menu bar icon's settings.
     var showSettings: () -> Void = {}
+    /// The app to go back to, when opening Hangar made it the active one.
+    var returnTo: NSRunningApplication?
     private var placing = false
     private var hiddenAt = Date.distantPast
     private var monitor: Any?
@@ -77,6 +79,8 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     func hide() {
         panel.orderOut(nil)
+        if NSApp.isActive, let app = returnTo { NSApp.yieldActivation(to: app); app.activate() }
+        returnTo = nil
         hiddenAt = Date()
         model.confirming = nil
         model.goBack()
@@ -86,6 +90,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// If the app something opens in is already the active one, its coming forward doesn't take the keyboard
     /// from the panel, which would stay on top of it. A pinned panel stays, behind the other windows.
     private func stepAside() {
+        returnTo = nil
         hide()
         if model.pinned { model.visible = true; panel.orderBack(nil) }
     }
@@ -223,8 +228,9 @@ final class PanelController: NSObject, NSWindowDelegate {
             // Enter and the arrows belong to an input method while it's composing
             if (panel.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return false }
             switch key {
-            case kVK_Escape: if model.query.isEmpty { hide() } else { model.query = "" }; return true
+            case kVK_Escape: if !model.query.isEmpty { model.query = "" } else if model.sent != nil { model.dropSent() } else { hide() }; return true
             case kVK_Tab: return true
+            case kVK_ANSI_V where mods == .command: return model.paste(from: .general)
             case kVK_DownArrow: model.move(1); return true
             case kVK_UpArrow: model.move(-1); return true
             case kVK_Return, kVK_ANSI_KeypadEnter:

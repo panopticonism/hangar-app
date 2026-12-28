@@ -415,6 +415,36 @@ struct SearchField: View {
     }
 }
 
+/// What you sent from another app.
+struct SentView: View {
+    let sent: Sent
+    var note: String?
+    let drop: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                if let p = sent.picture {
+                    Image(nsImage: p).resizable().aspectRatio(contentMode: .fill).frame(width: 52, height: 36).clipShape(RoundedRectangle(cornerRadius: 4))
+                } else {
+                    Image(systemName: { if case .text = sent.what { "text.quote" } else { "doc" } }()).font(.system(size: 14)).foregroundStyle(Theme.label).frame(width: 20)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(sent.title).font(.system(size: 12, design: .monospaced)).lineLimit(1)
+                    Text(note.map { "\(sent.summary). \($0)" } ?? sent.summary).font(.system(size: 11.5)).foregroundStyle(Theme.quiet).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Button(action: drop) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.quiet).frame(width: 24, height: 24).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).help("Remove").accessibilityLabel("Remove")
+            }
+            .padding(.horizontal, 20)
+            .frame(height: 54)
+            .background(Theme.label.opacity(0.07))
+            Rectangle().fill(Theme.rule).frame(height: 1)
+        }
+    }
+}
+
 struct Hint: View {
     let key: String
     let what: String
@@ -516,6 +546,7 @@ struct NewTicketView: View {
         VStack(spacing: 0) {
             SearchField(icon: chat == nil ? "tag" : "arrow.triangle.branch", prompt: chat == nil ? "Ticket ID, link, branch or a few words" : "Name the branch: a ticket ID, link or a few words", text: $model.query)
             Rectangle().fill(Theme.rule).frame(height: 1)
+            if chat == nil, let s = model.sent { SentView(sent: s) { model.dropSent() } }
             VStack(alignment: .leading, spacing: 5) {
                 if let t = model.ticket {
                     HStack(spacing: 14) {
@@ -612,15 +643,18 @@ struct ListView: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        let results = model.results
+        let rows = model.rows
         VStack(spacing: 0) {
-            SearchField(icon: "magnifyingglass", prompt: "Search chats and tickets, start a new one, or paste a pull request", text: $model.query)
+            SearchField(icon: "magnifyingglass", prompt: model.sent == nil ? "Search chats and tickets, start a new one, or paste a pull request" : "Say what to do with it, or pick where it goes", text: $model.query)
             Rectangle().fill(Theme.rule).frame(height: 1)
+            if let s = model.sent { SentView(sent: s) { model.dropSent() } }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(results.enumerated()), id: \.element.id) { i, t in
-                            if model.newChatTitle == nil, i == 0 || Search.heading(results[i - 1]) != Search.heading(t) {
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
+                            if case .offer(let o) = r { row(i, icon: o.icon, title: o.title, thread: nil) }
+                            if let t = r.thread {
+                            if model.newChatTitle == nil, i == 0 || rows[i - 1].thread.map(Search.heading) != Search.heading(t) {
                                 HStack {
                                     Text(Search.heading(t)).font(.system(size: 11, weight: .semibold))
                                     Spacer()
@@ -638,25 +672,23 @@ struct ListView: View {
                                     .padding(.bottom, 2)
                             }
                             row(i, icon: t.kind == .chat ? "bubble.left" : t.kind == .ticket ? "tag" : "eye", title: t.title, thread: t)
+                            }
                         }
-                        ForEach(Array(model.offers.enumerated()), id: \.element.id) { i, o in
-                            row(results.count + i, icon: o.icon, title: o.title, thread: nil)
-                        }
-                        if model.offers.isEmpty, results.isEmpty, model.loaded {
+                        if rows.isEmpty, model.loaded {
                             Text("No chats yet. Type a message to start one.").foregroundStyle(Theme.quiet).padding(12)
                         }
                     }
                     .padding(8)
                 }
                 .onChange(of: model.highlighted) {
-                    let ids = model.results.map(\.id) + model.offers.map(\.id)
+                    let ids = model.rows.map(\.id)
                     if ids.indices.contains(model.highlighted) { proxy.scrollTo(ids[model.highlighted]) }
                 }
             }
             Rectangle().fill(Theme.rule).frame(height: 1)
             HStack(spacing: 16) {
                 Hint(key: "⏎", what: "Open")
-                Hint(key: "↑↓", what: "Move"); Hint(key: "esc", what: model.query.isEmpty ? "Hide" : "Clear")
+                Hint(key: "↑↓", what: "Move"); Hint(key: "esc", what: !model.query.isEmpty ? "Clear" : model.sent != nil ? "Remove" : "Hide")
                 Spacer()
                 Hint(key: model.newChatTitle == nil ? "⌘N" : "⌘⏎", what: "New chat"); Hint(key: "⇧⌘N", what: "New ticket"); Hint(key: "⌘P", what: model.pinned ? "Unpin" : "Pin")
                 Hint(key: "⌘,", what: "Settings")
@@ -766,6 +798,9 @@ struct ConversationView: View {
                     .frame(height: t.repoLinesHeight, alignment: .top)
             }
             Rectangle().fill(Theme.rule).frame(height: 1)
+            if let s = model.held[session.id] {
+                SentView(sent: s, note: t?.state == .needsInput ? "It goes in the prompt once you've answered." : "It goes in the prompt when Claude is ready.") { model.dropHeld(session.id) }
+            }
             TerminalHost(terminal: session.terminal).frame(minHeight: 120)
             if !session.running {
                 HStack {

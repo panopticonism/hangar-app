@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import HangarCore
 
 /// Drives the panel with key events and saves pictures of it, for checking the app without a screen.
 /// HANGAR_SCRIPT="type:hello|key:36|cmd:k|wait:2|shot:/tmp/a.png|quit" swift run Hangar
@@ -24,6 +25,12 @@ enum SelfTest {
                 case "folder": model.askForFolder = { $0(URL(filePath: arg)) }
                 case "states": print("states:", model.threads.map { "\($0.title): \($0.state)" }, "start:", model.start ?? "-")
                 case "query": model.query = arg
+                case "send": if let s = Sent(text: (try? String(contentsOfFile: arg, encoding: .utf8)) ?? "", app: "Slack") { model.receive(s) }
+                case "clip":
+                    let pb = NSPasteboard(name: .init("hangar-selftest"))
+                    pb.clearContents()
+                    if let i = NSImage(contentsOfFile: arg) { pb.writeObjects([i]) } else { pb.setString(arg, forType: .string) }
+                    print("taken along:", model.paste(from: pb))
                 case "delete": press(panel, code: 51, chars: "\u{7f}", mods: .command)
                 case "menu":
                     let at = NSPoint(x: 200, y: panel.frame.height - 116)
@@ -35,7 +42,7 @@ enum SelfTest {
                 case "iconclick": statusItem.button?.performClick(nil)
                 case "problem": print("problem:", model.problem ?? "-")
                 case "shot": shoot(panel, to: arg)
-                case "say": print(arg, "visible:", panel.isVisible, "key:", panel.isKeyWindow, "query:", model.query, "pinned:", model.pinned, "shortcut ok:", !HotKey.failed, "screen:", model.screen, "responder:", panel.firstResponder.map { String(describing: type(of: $0)) } ?? "-", "frame:", panel.frame)
+                case "say": print(arg, "front:", NSWorkspace.shared.frontmostApplication?.localizedName ?? "-", "visible:", panel.isVisible, "key:", panel.isKeyWindow, "query:", model.query, "pinned:", model.pinned, "shortcut ok:", !HotKey.failed, "screen:", model.screen, "responder:", panel.firstResponder.map { String(describing: type(of: $0)) } ?? "-", "frame:", panel.frame)
                 case "icon":
                     let b = statusItem.button
                     print("icon visible:", statusItem.isVisible, "image:", b?.image?.size as Any, "frame:", b?.window?.frame as Any, "occluded:", b?.window.map { !$0.occlusionState.contains(.visible) } as Any)

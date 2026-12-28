@@ -14,6 +14,8 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Without what's inside, for the door to light up.
     private let litIcon = Bundle.main.image(forResource: "menubar-lit")
     private let door = Door()
+    /// The last active app besides Hangar.
+    private var lastApp: NSRunningApplication?
 
     static func main() {
         // Run by Claude Code, not by you: see Hook
@@ -49,11 +51,30 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.askForFolder = { [weak self] in self?.askForFolder($0) }
         HotKey.onPress = { [weak self] in self?.panel.toggle() }
         HotKey.register()
+        lastApp = NSWorkspace.shared.frontmostApplication
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated { if let app, app != .current { self?.lastApp = app } }
+        }
+        NSApp.servicesProvider = self
+        NSUpdateDynamicServices()
         model.begin()
         panel.show()
         #if DEBUG
         SelfTest.run(panel: panel.window, model: model, statusItem: statusItem)
         #endif
+    }
+
+    /// "Send to Hangar" in every app's Services menu, or its shortcut there: see Info.plist.
+    @objc func sendToHangar(_ pb: NSPasteboard, userData _: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        // macOS has made Hangar the active app by now
+        guard let s = Sent(pb, app: lastApp?.localizedName, paths: .current) else {
+            error.pointee = "Nothing Hangar can use is selected."
+            return
+        }
+        model.receive(s)
+        panel.show()
+        panel.returnTo = lastApp
     }
 
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {

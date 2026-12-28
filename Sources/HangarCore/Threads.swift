@@ -209,6 +209,12 @@ public final class ThreadStore: @unchecked Sendable {
         return false
     }
 
+    /// When its Claude's hooks last said something.
+    public func lastHeard(_ id: String) -> Date? {
+        (try? JSONDecoder().decode(StatusRecord.self, from: Data(contentsOf: paths.status.appending(path: id.replacingOccurrences(of: "/", with: "_") + ".json"))))?
+            .at.map { Date(timeIntervalSince1970: $0) }
+    }
+
     /// Your own names, by chat, ticket or review.
     public func names() -> [String: String] {
         (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: paths.names))) ?? [:]

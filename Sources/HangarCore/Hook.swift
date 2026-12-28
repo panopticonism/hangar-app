@@ -6,12 +6,14 @@ public enum Hook {
     static let events = ["UserPromptSubmit": "working", "PreToolUse": "working", "PostToolUse": "working",
                          "Notification": "needs-input", "Stop": "done", "SessionStart": "idle", "SessionEnd": "ended"]
 
-    /// For `claude --settings`.
-    static func settings(program: String) -> String? {
+    /// For `claude --settings`. `reads` is a folder it can read from without asking.
+    static func settings(program: String, reads: String? = nil) -> String? {
         let hooks = events.mapValues { state in
             [["hooks": [["type": "command", "command": "\(Launch.quote(program)) hook \(state) >/dev/null 2>&1 || true", "timeout": 5, "async": true] as [String: Any]]]]
         }
-        return (try? JSONSerialization.data(withJSONObject: ["hooks": hooks], options: .withoutEscapingSlashes)).map { String(decoding: $0, as: UTF8.self) }
+        var all: [String: Any] = ["hooks": hooks]
+        if let reads { all["permissions"] = ["allow": ["Read(/\(reads)/**)"]] }
+        return (try? JSONSerialization.data(withJSONObject: all, options: .withoutEscapingSlashes)).map { String(decoding: $0, as: UTF8.self) }
     }
 
     struct Input: Decodable { var session_id: String?, hook_event_name: String?, tool_name: String?, notification_type: String?, message: String? }

@@ -50,6 +50,7 @@ final class Session: NSObject, @preconcurrency LocalProcessTerminalViewDelegate 
     let folder: String
     @ObservationIgnored let terminal: LocalProcessTerminalView
     private(set) var running = true
+    @ObservationIgnored let began = Date()
     private(set) var exitCode: Int32?
     @ObservationIgnored var onExit: () -> Void = {}
 
@@ -67,6 +68,9 @@ final class Session: NSObject, @preconcurrency LocalProcessTerminalViewDelegate 
     }
 
     func stop() { if running { terminal.terminate() } }
+
+    /// Into the prompt, without sending it.
+    func paste(_ s: String) { terminal.pasteText(s) }
 
     /// What closing a terminal window does. Shells ignore the signal that stops Claude.
     func hangUp() {
@@ -114,19 +118,29 @@ final class AppModel {
 
     /// What can be started from what's typed.
     enum Offer: Equatable, Identifiable {
-        case chat(String), ticket(TicketName), review(PullRequestLink)
+        case chat(String), ticket(TicketName?), review(PullRequestLink)
         var id: String { title }
         var title: String {
             switch self {
-            case .chat(let t): "New chat: \(t)"
-            case .ticket(let t): "New ticket: \(t.name)"
+            case .chat(let t): t.isEmpty ? "New chat with this" : "New chat: \(t)"
+            case .ticket(let t): t.map { "New ticket: \($0.name)" } ?? "New ticket with this"
             case .review(let l): "Review pull request \(l.label)"
             }
         }
         var icon: String { switch self { case .chat: "bubble.left"; case .ticket: "tag"; case .review: "eye" } }
     }
 
+    enum Row: Identifiable {
+        case thread(Thread), offer(Offer)
+        var id: String { switch self { case .thread(let t): t.id; case .offer(let o): "offer:\(o.id)" } }
+        var thread: Thread? { if case .thread(let t) = self { t } else { nil } }
+    }
+
     private(set) var threads: [Thread] = []
+    /// What you sent from another app, until you've picked where it goes.
+    private(set) var sent: Sent?
+    /// What goes into a conversation's prompt as soon as its Claude can take it.
+    private(set) var held: [String: Sent] = [:]
     private(set) var loaded = false
     /// Where Hangar starts. Until there is one, the list asks for it.
     private(set) var start: String?
@@ -215,12 +229,17 @@ final class AppModel {
     }
     /// Under the results once something is typed, the likeliest first.
     var offers: [Offer] {
-        guard let typed = newChatTitle else { return [] }
+        guard let typed = newChatTitle else { return sent == nil ? [] : [.chat(""), .ticket(nil)] }
         if let link = PullRequestLink(typed) { return [.review(link), .chat(typed)] }
         guard typed.count <= 80 || typed.hasPrefix("https://"), let ticket = TicketName(typed) else { return [.chat(typed)] }
         return ticket.isExact ? [.ticket(ticket), .chat(typed)] : [.chat(typed), .ticket(ticket)]
     }
-    var rowCount: Int { results.count + offers.count }
+    /// With something sent and nothing typed, starting something new comes first.
+    var rows: [Row] {
+        let found = results.map(Row.thread), new = offers.map(Row.offer)
+        return newChatTitle == nil ? new + found : found + new
+    }
+    var rowCount: Int { rows.count }
     func thread(_ id: String) -> Thread? { threads.first { $0.id == id } }
 
     func move(_ by: Int) {
@@ -230,19 +249,66 @@ final class AppModel {
     }
 
     func openRow(_ i: Int) {
-        let r = results
-        if r.indices.contains(i) { open(r[i].id); return }
-        guard offers.indices.contains(i - r.count) else { return }
-        switch offers[i - r.count] {
-        case .chat(let t): newChat(t)
-        case .ticket: nameTicket()
-        case .review(let l): review(l)
+        let r = rows
+        guard r.indices.contains(i) else { return }
+        switch r[i] {
+        case .thread(let t): if give(to: t) { open(t.id) }
+        case .offer(.chat(let t)): newChat(t)
+        case .offer(.ticket): nameTicket()
+        case .offer(.review(let l)): review(l)
+        }
+    }
+
+    // MARK: Sent from other apps
+
+    func receive(_ s: Sent) {
+        show(.list)
+        if let link = s.link { sent = nil; query = link } else { sent = s.fitted(store.paths); highlighted = 0 }
+    }
+
+    /// Takes a copied picture, files or several lines along. Anything shorter is typed text.
+    func paste(from pb: NSPasteboard) -> Bool {
+        let isFile = pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        if !isFile, let t = pb.string(forType: .string), !t.trimmingCharacters(in: .whitespacesAndNewlines).contains(where: \.isNewline), t.count <= 300 { return false }
+        guard let s = Sent(pb, app: nil, paths: store.paths) else { return false }
+        sent = s.fitted(store.paths)
+        highlighted = 0
+        return true
+    }
+
+    func dropSent() { sent = nil; highlighted = 0 }
+    func dropHeld(_ id: String) { held[id] = nil }
+
+    private func takeSent() -> Sent? {
+        defer { sent = nil }
+        return sent
+    }
+
+    /// What was sent goes to this one, if anything was. False if it can't.
+    private func give(to t: Thread) -> Bool {
+        guard sent != nil else { return true }
+        if t.pid != nil, sessions[t.id]?.running != true {
+            problem = "Its Claude is running in another app, so this can't go there."
+            return false
+        }
+        held[t.id] = takeSent()
+        return true
+    }
+
+    /// Into the prompt, for you to add to and send. Not while its Claude asks something: there, a pasted "1" could be an answer.
+    private func deliver() {
+        for (id, s) in held {
+            guard let session = sessions[id], session.running, let t = thread(id), t.state != .needsInput,
+                  let heard = store.lastHeard(id), heard.timeIntervalSince(session.began) > -1 else { continue }
+            held[id] = nil
+            s.pastes.forEach(session.paste)
         }
     }
 
     // MARK: Refreshing
 
     func begin() {
+        Sent.tidy(store.paths)
         refresh()
         watchHooks()
         // Often while you're looking; otherwise only the menu bar's count depends on it
@@ -296,7 +362,7 @@ final class AppModel {
         let store = store
         let (found, start) = await Task.detached { (store.threads(running: Running.claudes()), store.start) }.value
         // The row you're on stays under the highlight when the order changes
-        let current = screen == .list && results.indices.contains(highlighted) ? results[highlighted].id : nil
+        let shown = rows, current = screen == .list && shown.indices.contains(highlighted) ? shown[highlighted].id : nil
         let next = found.map { t in
             var t = t
             // Started here, but still in its shell or not reported by its hooks yet
@@ -310,7 +376,8 @@ final class AppModel {
         if start != self.start { self.start = start }
         loaded = true
         lookUp()
-        if highlighted > 0, let current, let i = results.firstIndex(where: { $0.id == current }), i != highlighted { highlighted = i }
+        if highlighted > 0, let current, let i = rows.firstIndex(where: { $0.id == current }), i != highlighted { highlighted = i }
+        deliver()
         onChange()
     }
 
@@ -399,7 +466,7 @@ final class AppModel {
         case .conversation(let id), .label(let id), .name(let id): thread(id)
         case .elsewhere(let t, _): t
         case .newTicket: nil
-        case .list: results.indices.contains(highlighted) ? results[highlighted] : nil
+        case .list: { let r = rows; return r.indices.contains(highlighted) ? r[highlighted].thread : nil }()
         }
     }
 
@@ -615,6 +682,9 @@ final class AppModel {
             let here = isNamingTicket
             if here { show(.list) }
             guard let t = thread(ticket.name) else { problem = "\(ticket.name) is made, but isn't listed yet."; return }
+            let new = t.session == nil && t.pid == nil && sessions[t.id]?.running != true
+            if chat == nil, new, let s = takeSent() { start(t, message: s.message(with: t.name ?? ""), showing: here); return }
+            if chat == nil, !give(to: t) { return }
             if here { open(t.id) } else if sessions[t.id]?.running != true, t.pid == nil { start(t, showing: false) }
         }
     }
@@ -623,7 +693,7 @@ final class AppModel {
 
     func review(_ link: PullRequestLink) {
         guard let root = start else { chooseStart(); return }
-        if thread(link.id) != nil { open(link.id); return }
+        if let t = thread(link.id) { if give(to: t) { open(t.id) }; return }
         guard busy == nil else { return }
         busy = "Checking out \(link.label)"
         query = ""
@@ -636,7 +706,8 @@ final class AppModel {
                 await load()
                 guard let t = thread(r.id) else { return }
                 // You may be somewhere else by now
-                start(t, message: "Review pull request #\(r.number).", showing: screen == .list && query.isEmpty)
+                let ask = "Review pull request #\(r.number)."
+                start(t, message: takeSent()?.message(with: ask) ?? ask, showing: screen == .list && query.isEmpty)
             }
         }
     }
@@ -740,6 +811,7 @@ final class AppModel {
             return "Its Claude is running in another app, so nothing was deleted."
         }
         sessions[id] = nil
+        held[id] = nil
         closeShells(of: id)
         if lastConversation == id { lastConversation = nil }
         if current?.id == id, screen != .list { show(.list) }
@@ -792,9 +864,12 @@ final class AppModel {
     func newChat(_ message: String? = nil) {
         guard let root = start else { chooseStart(); return }
         do {
-            let t = try store.newChat(root: root, title: message.map { String($0.prefix(60)) } ?? "New chat")
+            let with = screen == .list ? sent : nil
+            let words = message.flatMap { $0.isEmpty ? nil : $0 }
+            let t = try store.newChat(root: root, title: (words ?? with?.title).map { String($0.prefix(60)) } ?? "New chat")
+            if with != nil { sent = nil }
             threads.append(t)
-            start(t, message: message)
+            start(t, message: with?.message(with: words ?? "") ?? words)
         } catch { problem = "Couldn't make the chat: \(error.localizedDescription)" }
     }
 
