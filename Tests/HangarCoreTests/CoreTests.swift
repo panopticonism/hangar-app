@@ -253,3 +253,33 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     #expect(Changes.pairs(of: repo, base: nil, into: out, limit: 3)?.count == 3)
     #expect(Changes.pairs(of: repo, base: nil, into: out, limit: 2) == nil)
 }
+
+@Test func hooksReportWhatClaudeIsDoing() throws {
+    let p = try tempHome()
+    func say(_ state: String, _ input: String) { Hook.record(state, ticket: "feat/x", input: Data(input.utf8), paths: p) }
+    func now() throws -> [String] {
+        let r = try JSONDecoder().decode(AgentRecord.self, from: Data(contentsOf: p.agents.appending(path: "feat_x.json")))
+        return [r.state, r.session ?? ""]
+    }
+    say("working", #"{"session_id":"one"}"#)
+    #expect(try now() == ["working", "one"])
+    say("needs-input", #"{"session_id":"one","notification_type":"idle_prompt"}"#)
+    #expect(try now() == ["working", "one"])
+    say("needs-input", #"{"session_id":"one","notification_type":"permission_prompt"}"#)
+    #expect(try now() == ["needs-input", "one"])
+    say("idle", #"{"session_id":"two"}"#)
+    say("ended", #"{"session_id":"one"}"#)
+    #expect(try now() == ["idle", "two"])
+
+    #expect(Hook.settings(program: "/A pp/it's", paths: p)?.contains(#"'/A pp/it'\\''s' hook idle"#) == true)
+    try write(#"{"hooks":{"Stop":[{"hooks":[{"command":"node ~/.local/share/hangar/agent-hook.js idle"}]}]}}"#, p.claudeSettings)
+    #expect(Hook.settings(program: "/x", paths: p) == nil)
+}
+
+@Test func withoutTheExtensionClaudeGetsNoLinks() throws {
+    let p = try tempHome()
+    var t = thread("x"); t.root = p.home.path
+    #expect(!Launch.prompt(t, paths: p, editor: nil).contains("://"))
+    try write("key", p.linkKey)
+    #expect(Launch.prompt(t, paths: p, editor: nil).contains("://"))
+}

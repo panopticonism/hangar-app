@@ -19,6 +19,8 @@ enum SelfTest {
                 case "key": press(panel, code: UInt16(arg) ?? 0, chars: arg == "36" ? "\r" : arg == "53" ? "\u{1b}" : arg == "48" ? "\t" : "\u{F701}")
                 case "shiftreturn": press(panel, code: 36, chars: "\r", mods: .shift)
                 case "cmd": press(panel, code: 0xFF, chars: arg, mods: .command)
+                case "folder": model.askForFolder = { $0(URL(filePath: arg)) }
+                case "states": print("states:", model.threads.map { "\($0.title): \($0.state)" }, "projects:", model.roots.map { ($0 as NSString).lastPathComponent })
                 case "query": model.query = arg
                 case "delete": press(panel, code: 51, chars: "\u{7f}", mods: .command)
                 case "rows": for t in model.results { print("-", t.title, "|", t.detail, "|", model.actions(for: t).map(\.title), "| changed", model.changes(of: t), "|", model.pullRequests(of: t).map { "\($0.number) \($0.state) \($0.checks)" }) }

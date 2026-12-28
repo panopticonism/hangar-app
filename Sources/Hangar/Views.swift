@@ -342,7 +342,11 @@ struct ListView: View {
                             row(results.count, icon: "plus", title: "New chat: \(title)", thread: nil)
                                 .id(Self.newRow)
                         } else if results.isEmpty, model.loaded {
-                            Text("No chats yet. Type a message to start one.").foregroundStyle(Theme.quiet).padding(12)
+                            if model.roots.isEmpty {
+                                row(0, icon: "folder.badge.plus", title: "Add a project: a repo, or the folder your repos are in", thread: nil)
+                            } else {
+                                Text("No chats yet. Type a message to start one.").foregroundStyle(Theme.quiet).padding(12)
+                            }
                         }
                     }
                     .padding(8)
@@ -371,7 +375,11 @@ struct ListView: View {
             Image(systemName: icon).font(.system(size: 13)).foregroundStyle(Theme.quiet).frame(width: 18)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.system(size: 14)).lineLimit(1)
-                if let thread { FactsView(model: model, thread: thread, keys: i == model.highlighted) }
+                if let thread {
+                    FactsView(model: model, thread: thread, keys: i == model.highlighted)
+                } else if model.roots.count > 1, let p = model.project {
+                    Text("In \((p as NSString).lastPathComponent)").font(.system(size: 12)).foregroundStyle(Theme.quiet)
+                }
             }
             Spacer(minLength: 8)
             if let t = thread, t.state != .stopped {

@@ -95,6 +95,7 @@ public final class ThreadStore: @unchecked Sendable {
 
     /// Project folders: the extension window's, and every one a chat, ticket, review or epic is listed under.
     public func roots() -> [String] { roots(remembered) }
+    public func roots(remembering dirs: [String]) -> [String] { roots(dirs) }
     private func roots(_ remembered: [String]) -> [String] {
         var found: [String] = []
         // <root>/.hangar/<name>.code-workspace

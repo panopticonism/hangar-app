@@ -12,7 +12,7 @@ Run several Claude Code sessions at once, from any app. Hangar is a search panel
 - **Changes in your editor:** side by side in VS Code, VSCodium, Cursor and Windsurf, or as a diff file in others.
 - **Tickets:** every git worktree in your projects, grouped by the ticket in its branch name.
 
-It goes with the [Hangar extension](https://github.com/panopticonism/hangar-plugin) for VS Code and shares its chats and tickets. The extension is where you add projects, create tickets, epics and reviews, and turn on Claude's status.
+There's also a [Hangar extension](https://github.com/panopticonism/hangar-plugin) for VS Code, with epics and pull request reviews. Use either one, or both: they share their chats and tickets.
 
 ## Shortcuts
 
@@ -30,18 +30,20 @@ It goes with the [Hangar extension](https://github.com/panopticonism/hangar-plug
 | ⌘P | Pin: stay open when you click elsewhere |
 | ⇧⏎ | New line in Claude's prompt |
 | ⌘+ ⌘− ⌘0 | Text size |
-| ⌘, | Settings: shortcut, editor, open at login |
+| ⌘, | Settings: projects, shortcut, editor, open at login |
 | esc | Clear the search, then hide. In a conversation it goes to Claude |
 
 ## Install
 
-You need macOS 14 or later, Xcode 26 or later, [Claude Code](https://code.claude.com/docs) and the [Hangar extension](https://github.com/panopticonism/hangar-plugin), opened once with your projects. Pull requests and CI also need [`gh`](https://cli.github.com), signed in.
+You need macOS 14 or later, Xcode 26 or later and [Claude Code](https://code.claude.com/docs). Pull requests and CI also need [`gh`](https://cli.github.com), signed in.
 
 ```sh
 git clone https://github.com/panopticonism/hangar-app
 cd hangar-app
 scripts/build-app.sh --install   # ~/Applications/Hangar.app
 ```
+
+Press ⇧⌥Space and add a project: a repo, or the folder your repos are in.
 
 `swift test` runs the tests.
 

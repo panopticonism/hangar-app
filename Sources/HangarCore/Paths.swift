@@ -5,6 +5,11 @@ public struct Paths: Sendable {
     public let home: URL
     public init(home: URL = FileManager.default.homeDirectoryForCurrentUser) { self.home = home }
 
+    /// Yours, or the throwaway one a test names.
+    public static var current: Paths {
+        ProcessInfo.processInfo.environment["HANGAR_HOME"].map { Paths(home: URL(filePath: $0)) } ?? Paths()
+    }
+
     public var isReal: Bool { home.path == FileManager.default.homeDirectoryForCurrentUser.path }
 
     public var cache: URL { home.appending(path: ".cache/hangar") }
@@ -16,6 +21,8 @@ public struct Paths: Sendable {
     public var prompts: URL { cache.appending(path: "prompts") }
     public var status: URL { cache.appending(path: "status.json") }
     public var labels: URL { home.appending(path: ".local/share/hangar/labels.json") }
+    public var claudeSettings: URL { home.appending(path: ".claude/settings.json") }
+    /// Made by the extension, for links only Hangar can send it.
     public var linkKey: URL { home.appending(path: ".local/share/hangar/link-key") }
 
     /// Claude Code names a folder's history after its path, with everything but letters and digits as "-".

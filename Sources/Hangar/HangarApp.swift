@@ -12,6 +12,14 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
 
     static func main() {
+        // Run by Claude Code, not by you: see Hook
+        let args = CommandLine.arguments
+        if args.count == 3, args[1] == "hook" {
+            if let ticket = ProcessInfo.processInfo.environment["HANGAR_TICKET"], !ticket.isEmpty {
+                Hook.record(args[2], ticket: ticket, input: FileHandle.standardInput.readDataToEndOfFile(), paths: .current)
+            }
+            return
+        }
         let app = NSApplication.shared
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
@@ -34,6 +42,7 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         model.onChange = { [weak self] in self?.showCount() }
         panel.showSettings = { [weak self] in self?.openSettings() }
+        model.askForFolder = { [weak self] in self?.askForFolder($0) }
         HotKey.onPress = { [weak self] in self?.panel.toggle() }
         HotKey.register()
         model.start()
@@ -87,6 +96,24 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
         menu.addItem(item("Open Hangar", #selector(openPanel)))
         menu.addItem(.separator())
+        let projects = NSMenu()
+        for dir in model.roots {
+            let it = item((dir as NSString).lastPathComponent, #selector(pickProject(_:)))
+            it.representedObject = dir
+            it.toolTip = dir
+            it.state = dir == model.project ? .on : .off
+            projects.addItem(it)
+        }
+        if !model.roots.isEmpty { projects.addItem(.separator()) }
+        projects.addItem(item("Add Project…", #selector(addProject)))
+        for dir in model.roots where model.canRemoveProject(dir) {
+            let it = item("Remove “\((dir as NSString).lastPathComponent)” From Hangar", #selector(removeProject(_:)))
+            it.representedObject = dir
+            projects.addItem(it)
+        }
+        let project = NSMenuItem(title: "New Chats Go In", action: nil, keyEquivalent: "")
+        project.submenu = projects
+        menu.addItem(project)
         let shortcuts = NSMenu()
         for (i, k) in HotKey.choices.enumerated() {
             let it = item(k.label, #selector(pickShortcut(_:)))
@@ -120,6 +147,25 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return i
     }
 
+    private func askForFolder(_ picked: @escaping @MainActor (URL) -> Void) {
+        panel.hide()
+        let open = NSOpenPanel()
+        open.canChooseDirectories = true
+        open.canChooseFiles = false
+        open.message = "Pick a repo, or the folder your repos are in."
+        open.prompt = "Add Project"
+        NSApp.activate()
+        open.begin { [weak self] answer in
+            MainActor.assumeIsolated {
+                if answer == .OK, let url = open.url { picked(url) }
+                self?.panel.show()
+            }
+        }
+    }
+
+    @objc private func pickProject(_ sender: NSMenuItem) { if let dir = sender.representedObject as? String { model.pickProject(dir) } }
+    @objc private func addProject() { model.addProject() }
+    @objc private func removeProject(_ sender: NSMenuItem) { if let dir = sender.representedObject as? String { model.removeProject(dir) } }
     @objc private func openPanel() { panel.show() }
     @objc private func pickShortcut(_ sender: NSMenuItem) { HotKey.selected = sender.tag; HotKey.register() }
     @objc private func pickEditor(_ sender: NSMenuItem) { UserDefaults.standard.set(sender.representedObject as? String, forKey: "editor") }

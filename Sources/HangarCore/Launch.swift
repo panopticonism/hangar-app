@@ -1,14 +1,15 @@
 import Foundation
 
-/// How a chat's or ticket's Claude is started, the same way the extension does it.
+/// How a chat's or ticket's Claude is started.
 public struct Launch: Sendable {
     public var executable = "/bin/zsh"
     public var args: [String]
     public var environment: [String]
     public var folder: String
 
-    /// Without a session it starts a new conversation, with `firstMessage` if there is one.
-    public init(_ t: Thread, paths: Paths, editor: EditorStatus?, firstMessage: String? = nil,
+    /// Without a session it starts a new conversation, with `firstMessage` if there is one. `program` is
+    /// Hangar itself, for its hooks.
+    public init(_ t: Thread, paths: Paths, editor: EditorStatus?, firstMessage: String? = nil, program: String? = nil,
                 inherited: [String: String] = ProcessInfo.processInfo.environment) throws {
         try FileManager.default.createDirectory(at: paths.prompts, withIntermediateDirectories: true)
         let safe = t.id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
@@ -23,10 +24,12 @@ public struct Launch: Sendable {
         cd -- "$1" || exit 1
         a=(--append-system-prompt "$(cat -- "$2")")
         [[ -n "$3" ]] && a+=(--resume "$3")
+        [[ -n "$5" ]] && a+=(--settings "$5")
         [[ -n "$4" ]] && a+=(-- "$4")
         exec claude "${a[@]}"
         """#
-        args = ["-l", "-i", "-c", script, "hangar", t.folder, file.path, t.session ?? "", t.session == nil ? firstMessage ?? "" : ""]
+        args = ["-l", "-i", "-c", script, "hangar", t.folder, file.path, t.session ?? "", t.session == nil ? firstMessage ?? "" : "",
+                Hook.settings(program: program, paths: paths) ?? ""]
         folder = t.folder
         environment = Self.environment(from: inherited, name: t.id).map { "\($0.key)=\($0.value)" }
     }
@@ -50,6 +53,8 @@ public struct Launch: Sendable {
     // MARK: What Claude is told
 
     static func prompt(_ t: Thread, paths: Paths, editor: EditorStatus?) -> String {
+        // Without the extension nothing answers its links; a worktree then shows as a ticket by its branch
+        let extended = FileManager.default.fileExists(atPath: paths.linkKey.path)
         let name = t.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-_.~"))) ?? t.id
         // The key stays in its file, so it's in neither the prompt nor the transcript
         func link(_ action: String, _ extra: String = "") -> String {
@@ -66,9 +71,9 @@ public struct Launch: Sendable {
         switch t.kind {
         case .chat:
             facts["folder"] = t.folder
-            lines.append("This is a chat in the `folder` below, not tied to a ticket or branch. Don't create branches or worktrees on your own: if the work needs its own branch or several repos, say so and ask the user to turn the chat into a ticket first (from the Hangar panel in their editor). You keep this conversation, and as the ticket's Claude you're told its branch and worktrees.")
+            lines.append("This is a chat in the `folder` below, not tied to a ticket or branch. Don't create branches or worktrees on your own: if the work needs its own branch or several repos, say so and ask the user \(extended ? "to turn the chat into a ticket first (from the Hangar panel in their editor). You keep this conversation, and as the ticket's Claude you're told its branch and worktrees" : "first").")
             if !worktrees.isEmpty { lines.append("The chat already has the `worktrees` below: do any editing for them there, not in the repos' own checkouts.") }
-            lines.append("If the user asks for a branch anyway, never switch a repo's own checkout to it: create it as a worktree with \(add), \(fill), and do the editing there. Right after, each time, run `open \(link("added", "&branch=<branch>"))` with its branch URL-encoded in place of <branch>, so it shows under this chat in Hangar.")
+            lines.append("If the user asks for a branch anyway, never switch a repo's own checkout to it: create it as a worktree with \(add), \(fill), and do the editing there.\(extended ? " Right after, each time, run `open \(link("added", "&branch=<branch>"))` with its branch URL-encoded in place of <branch>, so it shows under this chat in Hangar." : "")")
         case .ticket:
             facts["ticket"] = t.id
             if !worktrees.isEmpty {
@@ -84,9 +89,9 @@ public struct Launch: Sendable {
                     lines.append("Once you know what it touches, pick one branch name that follows the repo's conventions and includes the ticket ID, and for each repo the change needs create a worktree on it with \(add), filling in the repo's `dir` and that branch, each shell-quoted; use the same branch in every repo and do all editing in those worktrees.")
                 }
             }
-            lines.append("Each time you create a worktree, then run `open \(link("added", "&branch=<branch>"))` with its branch URL-encoded in place of <branch>, so it shows under this ticket in Hangar.")
+            if extended { lines.append("Each time you create a worktree, then run `open \(link("added", "&branch=<branch>"))` with its branch URL-encoded in place of <branch>, so it shows under this ticket in Hangar.") }
         }
-        lines.append("To show the user the changes in the worktrees, run `open \(link("diff"))`: it opens the diff in their editor.")
+        if extended { lines.append("To show the user the changes in the worktrees, run `open \(link("diff"))`: it opens the diff in their editor.") }
         lines.append(Self.facts(facts))
         return lines.joined(separator: "\n\n")
     }

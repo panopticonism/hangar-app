@@ -129,7 +129,7 @@ final class AppModel {
     @ObservationIgnored private var refreshing = false
     @ObservationIgnored private var opening = false
     #if DEBUG
-    @ObservationIgnored private let store = ThreadStore(paths: ProcessInfo.processInfo.environment["HANGAR_HOME"].map { Paths(home: URL(filePath: $0)) } ?? Paths())
+    @ObservationIgnored private let store = ThreadStore(paths: .current)
     #else
     @ObservationIgnored private let store = ThreadStore()
     #endif
@@ -162,13 +162,16 @@ final class AppModel {
 
     func openRow(_ i: Int) {
         let r = results
-        if r.indices.contains(i) { open(r[i].id) } else if i == r.count, let t = newChatTitle { newChat(t) }
+        if r.indices.contains(i) { open(r[i].id) } else if i == r.count, let t = newChatTitle { newChat(t) } else if r.isEmpty, roots.isEmpty { addProject() }
     }
 
     // MARK: Refreshing
 
     func start() {
-        if store.paths.isReal { store.remembered = UserDefaults.standard.stringArray(forKey: "roots") ?? [] }
+        if store.paths.isReal {
+            store.remembered = UserDefaults.standard.stringArray(forKey: "roots") ?? []
+            pickedProject = UserDefaults.standard.string(forKey: "project")
+        }
         refresh()
         // Often while you're looking; otherwise only the menu bar's count depends on it
         Task { [weak self] in
@@ -191,7 +194,7 @@ final class AppModel {
     }
 
     private func load() async {
-        let store = store
+        let store = store, changed = projectsChanged
         let (found, roots) = await Task.detached { (store.threads(running: Running.claudes()), store.roots()) }.value
         // The row you're on stays under the highlight when the order changes
         let labelling = if case .label = screen { true } else { false }
@@ -203,10 +206,8 @@ final class AppModel {
             return t
         }
         if next != threads { threads = next }
-        if roots != self.roots {
-            self.roots = roots
-            store.remembered = roots
-            if store.paths.isReal { UserDefaults.standard.set(roots, forKey: "roots") }
+        if roots != self.roots, changed == projectsChanged {
+            setProjects(roots)
         }
         loaded = true
         lookUp()
@@ -477,10 +478,55 @@ final class AppModel {
         }
     }
 
-    /// Starts a chat in the first project, sending it `message` if there is one.
+    // MARK: Projects
+
+    /// Asks for a folder, and gives back the one that was picked.
+    @ObservationIgnored var askForFolder: (@escaping @MainActor (URL) -> Void) -> Void = { _ in }
+    /// Goes up when you change the projects, so a refresh from before doesn't undo it.
+    @ObservationIgnored private var projectsChanged = 0
+    private var pickedProject: String?
+
+    /// Where new chats go: the one you picked, else the one used last.
+    var project: String? { pickedProject.flatMap { roots.contains($0) ? $0 : nil } ?? roots.first }
+
+    func pickProject(_ dir: String) {
+        pickedProject = dir
+        if store.paths.isReal { UserDefaults.standard.set(dir, forKey: "project") }
+    }
+
+    func addProject(then: @escaping @MainActor () -> Void = {}) {
+        askForFolder { [weak self] url in
+            guard let self else { return }
+            let dir = url.resolvingSymlinksInPath().path
+            guard dir != "/", dir != FileManager.default.homeDirectoryForCurrentUser.path else {
+                problem = "That's everything you have. Pick a repo, or the folder your repos are in."
+                return
+            }
+            if !roots.contains(dir) { setProjects(roots + [dir]) }
+            pickProject(dir)
+            refresh()
+            then()
+        }
+    }
+
+    /// Only one without chats or tickets of its own in Hangar's files, as those bring it back.
+    func canRemoveProject(_ dir: String) -> Bool { !store.roots(remembering: []).contains(dir) }
+    func removeProject(_ dir: String) {
+        setProjects(roots.filter { $0 != dir })
+        refresh()
+    }
+
+    private func setProjects(_ dirs: [String]) {
+        projectsChanged += 1
+        roots = dirs
+        store.remembered = dirs
+        if store.paths.isReal { UserDefaults.standard.set(dirs, forKey: "roots") }
+    }
+
+    /// Starts a chat in your project, sending it `message` if there is one.
     func newChat(_ message: String? = nil) {
-        guard let root = roots.first else {
-            problem = "Hangar has no project yet. Add one in the VS Code extension first."
+        guard let root = project else {
+            addProject { [weak self] in self?.newChat(message) }
             return
         }
         do {
@@ -492,7 +538,7 @@ final class AppModel {
 
     private func start(_ t: Thread, message: String? = nil) {
         do {
-            let launch = try Launch(t, paths: store.paths, editor: store.editorStatus(), firstMessage: message)
+            let launch = try Launch(t, paths: store.paths, editor: store.editorStatus(), firstMessage: message, program: Bundle.main.executablePath)
             let s = Session(thread: t, launch: launch, size: terminalSize(), fontSize: fontSize)
             s.onExit = { [weak self, weak s] in
                 guard let self, let s else { return }
