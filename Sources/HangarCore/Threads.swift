@@ -41,6 +41,8 @@ public struct Thread: Identifiable, Sendable, Equatable {
     /// Your own note on it, like "Waiting on someone". It keeps it at the bottom of the list.
     public var label: String?
     public var review: Review?
+    /// Its Claude has finished what you asked, and you haven't looked yet.
+    public var ready = false
 
     public var detail: String {
         let repos = Set(worktrees.map(\.repo)).sorted()
@@ -89,6 +91,7 @@ public final class ThreadStore: @unchecked Sendable {
         func state(_ name: String) -> AgentState {
             // The hooks can miss an ending (a closed window), so only a running Claude counts
             guard running[name] != nil else { return .stopped }
+            // "done" is idle too: see ready
             return AgentState(rawValue: status[name]?.state ?? "") ?? .idle
         }
         func session(_ name: String, own: String?, folder: String) -> String? {
@@ -134,7 +137,10 @@ public final class ThreadStore: @unchecked Sendable {
             }
         }
         let labels = labels()
-        for i in out.indices { out[i].label = labels[out[i].id] }
+        for i in out.indices {
+            out[i].label = labels[out[i].id]
+            out[i].ready = out[i].pid != nil && status[out[i].id]?.state == "done"
+        }
         return out
     }
 

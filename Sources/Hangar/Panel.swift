@@ -43,6 +43,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         applyPin()
         model.stepAside = { [weak self] in self?.stepAside() }
         model.comeBack = { [weak self] in self?.show() }
+        model.isWatched = { [weak self] in self.map { $0.panel.isKeyWindow && $0.panel.occlusionState.contains(.visible) } ?? false }
         model.onScreen = { [weak self] in self?.place() }
         model.terminalSize = { [weak self] in
             guard let self else { return Self.listSize }
@@ -129,6 +130,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         UserDefaults.standard.set(panel.frame.height, forKey: "height")
     }
 
+    func windowDidBecomeKey(_: Notification) { model.refresh() }
     func windowDidResignKey(_: Notification) { if !model.pinned { hide() } }
 
     // MARK: Keys

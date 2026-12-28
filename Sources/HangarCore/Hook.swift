@@ -4,7 +4,7 @@ import Foundation
 /// The hooks are given to the Claudes Hangar starts, so your own Claude settings stay as they are.
 public enum Hook {
     static let events = ["UserPromptSubmit": "working", "PreToolUse": "working", "PostToolUse": "working",
-                         "Notification": "needs-input", "Stop": "idle", "SessionStart": "idle", "SessionEnd": "ended"]
+                         "Notification": "needs-input", "Stop": "done", "SessionStart": "idle", "SessionEnd": "ended"]
 
     /// For `claude --settings`.
     static func settings(program: String) -> String? {

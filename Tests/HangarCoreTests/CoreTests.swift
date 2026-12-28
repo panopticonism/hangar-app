@@ -350,3 +350,19 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     #expect(Shell.git(root + "/app", "branch", "--list", "review/fix") == "")
     #expect(store.threads(running: [:]).isEmpty)
 }
+
+@Test func finishedOnesAreReadyForYou() throws {
+    let p = try tempHome(), store = ThreadStore(paths: p)
+    let made = try store.newChat(root: p.home.path, title: "Hello")
+    func after(_ event: String) throws -> HangarCore.Thread {
+        Hook.record(try #require(Hook.events[event]), thread: made.id, input: Data(#"{"session_id":"s"}"#.utf8), paths: p)
+        return try #require(store.threads(running: [made.id: 1]).first)
+    }
+    #expect(try after("SessionStart").ready == false)
+    #expect(try after("UserPromptSubmit").ready == false)
+    var t = try after("Stop")
+    #expect(t.ready && t.state == .idle)
+    t.label = "Later"
+    #expect(Search.heading(t) == "Ready for you")
+    #expect(store.threads(running: [:]).first?.ready == false)
+}

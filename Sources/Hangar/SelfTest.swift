@@ -32,6 +32,12 @@ enum SelfTest {
                 case "icon":
                     let b = statusItem.button
                     print("icon visible:", statusItem.isVisible, "image:", b?.image?.size as Any, "frame:", b?.window?.frame as Any, "occluded:", b?.window.map { !$0.occlusionState.contains(.visible) } as Any)
+                case "iconshot": 
+                    if let b = statusItem.button, let r = b.bitmapImageRepForCachingDisplay(in: b.bounds) {
+                        b.cacheDisplay(in: b.bounds, to: r)
+                        try? r.representation(using: .png, properties: [:])?.write(to: URL(filePath: arg))
+                        print("icon:", b.toolTip ?? "-", b.window?.frame ?? .zero)
+                    }
                 case "quit": NSApp.terminate(nil)
                 default: break
                 }

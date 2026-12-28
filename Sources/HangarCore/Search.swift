@@ -2,21 +2,22 @@ import Foundation
 
 public enum Search {
     public enum Group: Int, Sendable, CaseIterable {
-        case waiting, working, recent, labelled
+        case waiting, ready, working, recent, labelled
     }
 
     public static func group(_ t: Thread) -> Group {
-        // A label says it can wait, but not a Claude that has stopped to ask you something
+        // A label says it can wait, but not a Claude that needs you or has news
         if t.state == .needsInput { return .waiting }
+        if t.ready { return .ready }
         if t.label != nil { return .labelled }
         return t.state == .working ? .working : .recent
     }
 
     public static func heading(_ t: Thread) -> String {
-        switch group(t) { case .waiting: "Waiting on you"; case .working: "Working"; case .recent: "Recent"; case .labelled: t.label ?? "" }
+        switch group(t) { case .waiting: "Waiting on you"; case .ready: "Ready for you"; case .working: "Working"; case .recent: "Recent"; case .labelled: t.label ?? "" }
     }
 
-    /// With no query: Claudes waiting on you, then working, then the rest, then labelled ones by label,
+    /// With no query: Claudes waiting on you, then ones that are done, then working, then the rest, then labelled ones by label,
     /// newest first in each.
     /// With one: titles starting with it, then every word starting a word, then every word anywhere.
     public static func results(_ threads: [Thread], query: String) -> [Thread] {

@@ -144,6 +144,12 @@ final class AppModel {
     @ObservationIgnored private var looking = false
 
     @ObservationIgnored var onChange: () -> Void = {}
+    /// Whether the panel is in front of you.
+    @ObservationIgnored var isWatched: () -> Bool = { false }
+    /// When each Claude you've looked at since had finished.
+    @ObservationIgnored private var seen: [String: Date] = [:]
+    @ObservationIgnored private var watcher: DispatchSourceFileSystemObject?
+    @ObservationIgnored private var refreshDue = false
     @ObservationIgnored var onScreen: () -> Void = {}
     /// Gets the panel out of the way of what's opening, and back when that fails.
     @ObservationIgnored var stepAside: () -> Void = {}
@@ -206,6 +212,7 @@ final class AppModel {
 
     func begin() {
         refresh()
+        watchHooks()
         // Often while you're looking; otherwise only the menu bar's count depends on it
         Task { [weak self] in
             var tick = 0
@@ -215,6 +222,33 @@ final class AppModel {
                 if self.visible || tick % 5 == 0 { self.refresh() }
             }
         }
+    }
+
+    /// Shows what a Claude reports straight away, at most every other second.
+    private func watchHooks() {
+        let dir = store.paths.status
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fd = Darwin.open(dir.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let w = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
+        w.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.refreshDue else { return }
+                self.refreshDue = true
+                Task {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    while self.refreshing { try? await Task.sleep(for: .milliseconds(100)) }
+                    self.refresh()
+                    try? await Task.sleep(for: .milliseconds(1700))
+                    // Whatever came in meanwhile
+                    self.refreshDue = false
+                    self.refresh()
+                }
+            }
+        }
+        w.setCancelHandler { close(fd) }
+        w.resume()
+        watcher = w
     }
 
     func refresh() {
@@ -235,6 +269,8 @@ final class AppModel {
             var t = t
             // Started here, but still in its shell or not reported by its hooks yet
             if t.state == .stopped, sessions[t.id]?.running == true { t.state = .idle }
+            if t.ready, screen == .conversation(t.id), isWatched() { seen[t.id] = t.at }
+            if seen[t.id] == t.at { t.ready = false }
             return t
         }
         if next != threads { threads = next }

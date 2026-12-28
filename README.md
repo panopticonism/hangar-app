@@ -8,7 +8,8 @@ Run several Claude Code sessions at once, from any app. Hangar is a search panel
 
 - **Chats:** start a Claude by typing what you want, and come back to it any time. It's the real Claude Code, in a terminal.
 - **At a glance:** who's waiting on you, plus each one's branch, pull request, CI, issue and uncommitted files.
-- **Labels:** park what you can't finish yet, like *Waiting on someone*. It moves to the bottom until its Claude asks you something.
+- **In the menu bar:** the icon lights up with a count, green when a Claude has finished and orange when one is asking you something.
+- **Labels:** park what you can't finish yet, like *Waiting on someone*. It moves to the bottom until its Claude needs you.
 - **Changes in your editor:** side by side in VS Code, VSCodium, Cursor and Windsurf, or as a diff file in others.
 - **Tickets:** type an ID or paste a Linear or GitHub issue, pick the repos, and Hangar makes a branch and worktree in each. A chat can become a ticket and keep its conversation.
 - **Reviews:** paste a pull request link. Claude reviews it in a worktree of its own and tells you what it found.

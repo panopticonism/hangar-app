@@ -10,6 +10,10 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var panel = PanelController(model: model)
     private var statusItem: NSStatusItem!
     private let menu = NSMenu()
+    private let icon = Bundle.main.image(forResource: "menubar") ?? NSImage(systemSymbolName: "square.stack", accessibilityDescription: nil)
+    /// Without what's inside, for the door to light up.
+    private let litIcon = Bundle.main.image(forResource: "menubar-lit")
+    private let door = Door()
 
     static func main() {
         // Run by Claude Code, not by you: see Hook
@@ -30,10 +34,10 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.appearance = NSAppearance(named: .darkAqua)
         NSApp.mainMenu = mainMenu()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let icon = Bundle.main.image(forResource: "menubar") ?? NSImage(systemSymbolName: "square.stack", accessibilityDescription: nil)
-        icon?.size = NSSize(width: 18, height: 18)
-        icon?.isTemplate = true
+        for i in [icon, litIcon] { i?.size = NSSize(width: 18, height: 18); i?.isTemplate = true }
         statusItem.button?.image = icon
+        door.isHidden = true
+        statusItem.button?.addSubview(door)
         statusItem.button?.imagePosition = .imageLeading
         statusItem.button?.setAccessibilityLabel("Hangar")
         statusItem.button?.target = self
@@ -74,8 +78,36 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func showCount() {
         let waiting = model.threads.filter { $0.state == .needsInput }.count
-        statusItem.button?.title = waiting > 0 ? " \(waiting)" : ""
-        statusItem.button?.toolTip = waiting > 0 ? "\(waiting) waiting on you" : "Hangar (right-click for settings)"
+        let ready = model.threads.filter { $0.ready && $0.state != .needsInput }.count
+        guard let b = statusItem.button else { return }
+        let lit = waiting + ready > 0
+        b.image = lit ? litIcon ?? icon : icon
+        b.title = lit ? " \(waiting + ready)" : ""
+        let what = [waiting > 0 ? "\(waiting) waiting on you" : nil, ready > 0 ? "\(ready) ready for you" : nil].compactMap { $0 }.joined(separator: ", ")
+        b.toolTip = lit ? what : "Hangar (right-click for settings)"
+        b.setAccessibilityLabel(lit ? "Hangar, \(what)" : "Hangar")
+        door.color = waiting > 0 ? .systemOrange : .systemGreen
+        door.isHidden = !lit
+        b.layoutSubtreeIfNeeded()
+        door.frame = (b.cell as? NSButtonCell)?.imageRect(forBounds: b.bounds) ?? .zero
+    }
+
+    /// The icon's lit doorway. The icon itself is a template, which macOS colours to suit the menu bar.
+    private final class Door: NSView {
+        var color = NSColor.systemGreen { didSet { needsDisplay = true } }
+        override var isFlipped: Bool { true }
+        override func hitTest(_: NSPoint) -> NSView? { nil }
+        override func draw(_: NSRect) {
+            let u = bounds.width / 24
+            let p = NSBezierPath()
+            p.move(to: NSPoint(x: 7 * u, y: 21.5 * u))
+            p.line(to: NSPoint(x: 7 * u, y: 13 * u))
+            p.appendArc(withCenter: NSPoint(x: 12 * u, y: 13 * u), radius: 5 * u, startAngle: 180, endAngle: 0, clockwise: false)
+            p.line(to: NSPoint(x: 17 * u, y: 21.5 * u))
+            p.close()
+            color.setFill()
+            p.fill()
+        }
     }
 
     // MARK: Menus

@@ -21,13 +21,18 @@ extension AgentState {
         switch self {
         case .needsInput: .orange
         case .working: SwiftUI.Color(nsColor: Theme.accent)
-        case .idle: .green
+        case .idle: SwiftUI.Color.white.opacity(0.45)
         case .stopped: SwiftUI.Color.white.opacity(0.25)
         }
     }
     var label: String {
         switch self { case .needsInput: "Waiting on you"; case .working: "Working"; case .idle: "Idle"; case .stopped: "" }
     }
+}
+
+extension Thread {
+    var color: SwiftUI.Color { ready ? .green : state.color }
+    var word: String { ready ? "Ready" : state.label }
 }
 
 struct RootView: View {
@@ -322,7 +327,7 @@ struct LabelView: View {
             HStack(spacing: 16) {
                 Hint(key: "⏎", what: "Choose"); Hint(key: "esc", what: "Back")
                 Spacer()
-                Text("Labelled ones move to the bottom until their Claude asks you something.").foregroundStyle(Theme.quiet)
+                Text("Labelled ones move to the bottom until their Claude needs you.").foregroundStyle(Theme.quiet)
             }
             .font(.system(size: 12))
             .padding(.horizontal, 20)
@@ -493,8 +498,8 @@ struct ListView: View {
             Spacer(minLength: 8)
             if let t = thread, t.state != .stopped {
                 HStack(spacing: 6) {
-                    Circle().fill(t.state.color).frame(width: 7, height: 7)
-                    Text(t.state.label).foregroundStyle(t.state == .needsInput ? t.state.color : Theme.quiet)
+                    Circle().fill(t.color).frame(width: 7, height: 7)
+                    Text(t.word).foregroundStyle(t.state == .needsInput || t.ready ? t.color : Theme.quiet)
                 }
                 .font(.system(size: 12))
                 .fixedSize()
