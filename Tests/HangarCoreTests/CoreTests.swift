@@ -708,15 +708,21 @@ private func pull(_ n: Int, _ branch: String, on base: String = "main", _ state:
 }
 
 @Test func aHelperLeftByTheShellIsNotAClaude() async throws {
-    // The same arguments and name, once leading its own session, as in a terminal, and once not
+    // The same arguments, once leading its own session, as in a terminal, and once not
     for (name, leads) in [("leads-\(UUID())", true), ("helper-\(UUID())", false)] {
         let p = Process()
         p.executableURL = URL(filePath: "/usr/bin/perl")
-        p.arguments = ["-MPOSIX", "-e", "if (fork) { wait; exit } \(leads ? "POSIX::setsid();" : "") exec @ARGV", "/bin/zsh", "-f", "-c", "sleep 4; :", "hangar \(name)"]
+        p.arguments = ["-MPOSIX", "-e", "if (fork) { wait; exit } \(leads ? "POSIX::setsid();" : "") exec @ARGV", "/bin/zsh", "-f", "-c", "zmodload zsh/zselect; zselect -t 6000; :", "hangar \(name)"]
+        p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         try p.run()
-        try await Task.sleep(for: .seconds(1))
-        #expect((Running.claudes()[name] != nil) == leads)
-        p.terminate()
+        var shell: pid_t?
+        for _ in 0..<300 where shell == nil {
+            try await Task.sleep(for: .milliseconds(100))
+            shell = Running.allPids().first { Running.argsAndEnvironment(of: $0).map { $0.0.first == "/bin/zsh" && $0.0.last == "hangar \(name)" } == true }
+        }
+        let pid = try #require(shell)
+        #expect(Running.claudes()[name] == (leads ? pid : nil))
+        kill(pid, SIGKILL)
     }
 }
