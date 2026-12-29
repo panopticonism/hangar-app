@@ -707,6 +707,31 @@ private func pull(_ n: Int, _ branch: String, on base: String = "main", _ state:
     #expect(try stack("develop") == [])
 }
 
+@Test func aClickInThePromptIsSomePressesAway() throws {
+    func screen(_ rows: [String], dim: Bool = false) -> [[Prompt.Cell]] {
+        rows.map { row in
+            let cells = row.flatMap { c -> [Prompt.Cell] in c == "日" ? [.init("日", width: 2), .init("", width: 0)] : [.init(String(c), dim: dim && c != "❯")] }
+            return cells + Array(repeating: .init(" "), count: 20 - cells.count)
+        }
+    }
+    let line = String(repeating: "─", count: 20)
+    let rows = ["❯ an old message", line, "❯ one two three", "  four", "", "  日日 ab", line, "  auto mode on"]
+    let p = try #require(Prompt(screen: screen(rows), cursor: .init(row: 5, col: 9)))
+    func presses(_ row: Int, _ col: Int) -> Int? { p.presses(from: .init(row: 5, col: 9), to: .init(row: row, col: col)) }
+    #expect(presses(5, 9) == 0)
+    #expect(presses(5, 19) == 0)
+    #expect(presses(5, 5) == -4)
+    #expect(presses(4, 7) == -6)
+    #expect(presses(3, 2) == -11)
+    #expect(presses(2, 0) == -25)
+    #expect(presses(0, 5) == nil)
+    #expect(presses(7, 5) == nil)
+    // Only a suggestion, a list to pick from, and scrolled away from the prompt
+    #expect(Prompt(screen: screen([line, "❯ Try this", line], dim: true), cursor: .init(row: 1, col: 2)) == nil)
+    #expect(Prompt(screen: screen([line, " Allow?", " ❯ 1. Yes", "   2. No", line]), cursor: .init(row: 2, col: 3)) == nil)
+    #expect(Prompt(screen: screen(["some", "text"]), cursor: .init(row: 1, col: 2)) == nil)
+}
+
 @Test func aHelperLeftByTheShellIsNotAClaude() async throws {
     // The same arguments, once leading its own session, as in a terminal, and once not
     for (name, leads) in [("leads-\(UUID())", true), ("helper-\(UUID())", false)] {

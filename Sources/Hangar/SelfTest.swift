@@ -47,6 +47,14 @@ enum SelfTest {
                     pb.clearContents()
                     if let i = NSImage(contentsOfFile: arg) { pb.writeObjects([i]) } else { pb.setString(arg, forType: .string) }
                     print("taken along:", model.paste(from: pb))
+                case "click":
+                    guard let t = panel.firstResponder as? ClaudeTerminal else { print("click: no Claude"); break }
+                    let at = arg.split(separator: ",").compactMap { Double($0) }, c = t.caretFrame.size
+                    let p = t.convert(NSPoint(x: (at[0] + 0.5) * c.width, y: t.bounds.height - (at[1] + 0.5) * c.height), to: nil)
+                    for k in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                        if let e = NSEvent.mouseEvent(with: k, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.postEvent(e, atStart: false) }
+                    }
+                case "caret": print(arg, (panel.firstResponder as? ClaudeTerminal)?.look().map { "caret \($0.cursor.col),\($0.cursor.row)" } ?? "no prompt")
                 case "delete": press(panel, code: 51, chars: "\u{7f}", mods: .command)
                 case "menu":
                     let at = NSPoint(x: 200, y: panel.frame.height - 116)
@@ -58,7 +66,16 @@ enum SelfTest {
                 case "aside": model.stepAside()
                 case "iconclick": statusItem.button?.performClick(nil)
                 case "problem": print("problem:", model.problem ?? "-")
-                case "shot": shoot(panel, to: arg)
+                case "shot": shoot(panel.windowNumber, to: arg)
+                case "menushot":
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(500))
+                        let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+                        let menu = all.first { $0[kCGWindowOwnerPID as String] as? Int32 == getpid() && $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)) }
+                        if let n = menu?[kCGWindowNumber as String] as? Int { shoot(n, to: arg) } else { print("no menu") }
+                        statusItem.menu?.cancelTracking()
+                    }
+                    press(panel, code: 0xFF, chars: ",", mods: .command)
                 case "say": print(arg, "front:", NSWorkspace.shared.frontmostApplication?.localizedName ?? "-", "visible:", panel.isVisible, "key:", panel.isKeyWindow, "query:", model.query, "pinned:", model.pinned, "on top:", panel.level == .floating, "shortcut ok:", !HotKey.failed, "screen:", model.screen, "responder:", panel.firstResponder.map { String(describing: type(of: $0)) } ?? "-", "frame:", panel.frame)
                 case "icon":
                     let b = statusItem.button
@@ -85,10 +102,10 @@ enum SelfTest {
     }
 
     /// What the window server shows for the window; an app may always capture its own.
-    private static func shoot(_ w: NSWindow, to path: String) {
+    private static func shoot(_ window: Int, to path: String) {
         typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         guard let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"),
-              let image = unsafeBitCast(f, to: Capture.self)(.null, 8, UInt32(w.windowNumber), 1)?.takeRetainedValue() else { print("no picture"); return }
+              let image = unsafeBitCast(f, to: Capture.self)(.null, 8, UInt32(window), 1)?.takeRetainedValue() else { print("no picture"); return }
         try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(filePath: path))
     }
 }

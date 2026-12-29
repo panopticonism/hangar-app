@@ -60,10 +60,12 @@ final class Session: NSObject, @preconcurrency LocalProcessTerminalViewDelegate 
     private(set) var exitCode: Int32?
     @ObservationIgnored var onExit: () -> Void = {}
 
-    init(id: String, launch: Launch, size: NSSize, fontSize: CGFloat) {
+    init(id: String, launch: Launch, claude: Bool, size: NSSize, fontSize: CGFloat) {
         self.id = id
         folder = launch.folder
-        terminal = LocalProcessTerminalView(frame: NSRect(origin: .zero, size: size), options: TerminalOptions(scrollback: 10_000))
+        terminal = claude
+            ? ClaudeTerminal(frame: NSRect(origin: .zero, size: size), options: TerminalOptions(scrollback: 10_000))
+            : LocalProcessTerminalView(frame: NSRect(origin: .zero, size: size), options: TerminalOptions(scrollback: 10_000))
         super.init()
         // In step with the fingers, a long conversation takes forever
         terminal.scrollSensitivity = 2
@@ -1179,7 +1181,7 @@ final class AppModel {
         guard sessions[t.id]?.running != true else { if showing { show(.conversation(t.id)) }; return }
         do {
             let launch = try Launch(t, paths: store.paths, firstMessage: message, program: Bundle.main.executablePath)
-            let s = Session(id: t.id, launch: launch, size: lastSize ?? terminalSize(), fontSize: fontSize)
+            let s = Session(id: t.id, launch: launch, claude: true, size: lastSize ?? terminalSize(), fontSize: fontSize)
             s.onExit = { [weak self, weak s] in
                 guard let self, let s, self.sessions[s.id] === s else { return }
                 // After /exit there's nothing left to see; after a failure, what it said stays up
@@ -1285,7 +1287,7 @@ final class AppModel {
         if shells[id]?[dir] == nil {
             guard FileManager.default.fileExists(atPath: dir) else { problem = "\(dir) is gone."; return }
             let size = terminalSize()
-            let s = Session(id: id, launch: .shell(in: dir), size: NSSize(width: size.width, height: size.height * 0.4), fontSize: fontSize)
+            let s = Session(id: id, launch: .shell(in: dir), claude: false, size: NSSize(width: size.width, height: size.height * 0.4), fontSize: fontSize)
             s.onExit = { [weak self, weak s] in
                 guard let self, let s, let (id, _) = self.shells.first(where: { $0.value[dir] === s }) else { return }
                 self.shells[id]?[dir] = nil
