@@ -40,7 +40,7 @@ Rather work in your editor? [Hangar for VS Code](https://github.com/panopticonis
 | ⌘S, ⇧⌘S | Terminal under the conversation, the next repo's |
 | ⌘R, ⌘L | Rename it, label it |
 | ⌘⌫, ⇧⌘⌫ | Delete it, or everything that's done |
-| ⌘P | Pin: stay open when you click elsewhere |
+| ⌘P | Pin: stay open, on top of other windows |
 | ⇧⏎ | New line in Claude's prompt |
 | ⌘+ ⌘− ⌘0 | Text size |
 | ⌘, | Settings: start folder, shortcut, editor, what to search, open at login |

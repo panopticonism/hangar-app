@@ -42,7 +42,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         // The window decides the size, not the content
         host.sizingOptions = []
         panel.contentView = host
-        applyPin()
+        applyLevel(behind: false)
         model.stepAside = { [weak self] in self?.stepAside() }
         model.comeBack = { [weak self] in self?.show() }
         model.isWatched = { [weak self] in self.map { $0.panel.isKeyWindow && $0.panel.occlusionState.contains(.visible) } ?? false }
@@ -68,11 +68,12 @@ final class PanelController: NSObject, NSWindowDelegate {
     func show() {
         if !panel.isVisible { place(moveToMouse: true) }
         model.visible = true
+        applyLevel(behind: false)
         #if DEBUG
         // A scripted run stays out of your way: off the screen, without the keyboard
         if SelfTest.active { panel.setFrameOrigin(NSPoint(x: -4000, y: 0)); panel.orderBack(nil); return }
         #endif
-        // Hangar isn't the active app, so a pinned panel would otherwise stay behind the one that is
+        // Hangar isn't the active app, so it would otherwise stay behind the one that is
         panel.orderFrontRegardless()
         panel.makeKey()
     }
@@ -88,15 +89,16 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     /// If the app something opens in is already the active one, its coming forward doesn't take the keyboard
-    /// from the panel, which would stay on top of it. A pinned panel stays, behind the other windows.
+    /// from the panel, which would stay on top of it. A pinned panel goes behind the other windows until it's used again.
     private func stepAside() {
         returnTo = nil
         hide()
-        if model.pinned { model.visible = true; panel.orderBack(nil) }
+        if model.pinned { model.visible = true; applyLevel(behind: true); panel.orderBack(nil) }
     }
 
-    private func togglePin() { model.pinned.toggle(); applyPin() }
-    private func applyPin() { panel.level = model.pinned ? .normal : .floating }
+    private func togglePin() { model.pinned.toggle(); applyLevel(behind: false) }
+    /// Floating also when pinned: as a normal window, the active app's windows cover it when you come back to its space.
+    private func applyLevel(behind: Bool) { panel.level = behind ? .normal : .floating }
 
     // MARK: Size and place
 
@@ -137,7 +139,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         UserDefaults.standard.set(panel.frame.height, forKey: "height")
     }
 
-    func windowDidBecomeKey(_: Notification) { model.refresh() }
+    func windowDidBecomeKey(_: Notification) { applyLevel(behind: false); model.refresh() }
     func windowDidResignKey(_: Notification) { if !model.pinned { hide() } }
 
     // MARK: Keys

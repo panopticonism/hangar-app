@@ -808,7 +808,7 @@ struct ConversationView: View {
                     Image(systemName: model.pinned ? "pin.fill" : "pin")
                         .foregroundStyle(model.pinned ? SwiftUI.Color(nsColor: Theme.accent) : Theme.quiet)
                 }
-                .help(model.pinned ? "Unpin (⌘P)" : "Keep open when you click elsewhere (⌘P)")
+                .help(model.pinned ? "Unpin (⌘P)" : "Keep on top (⌘P)")
                 .accessibilityLabel(model.pinned ? "Unpin" : "Pin")
             }
             .buttonStyle(.plain)

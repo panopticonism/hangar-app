@@ -48,10 +48,11 @@ enum SelfTest {
                     }
                 case "cleanup": press(panel, code: 51, chars: "\u{7f}", mods: [.command, .shift])
                 case "rows": for t in model.results { print("-", t.title, "|", t.detail, "|", model.actions(for: t).map(\.title), "| changed", model.changes(of: t), "|", model.pullRequests(of: t).map { "\($0.number) \($0.state) \($0.checks)" }) }
+                case "aside": model.stepAside()
                 case "iconclick": statusItem.button?.performClick(nil)
                 case "problem": print("problem:", model.problem ?? "-")
                 case "shot": shoot(panel, to: arg)
-                case "say": print(arg, "front:", NSWorkspace.shared.frontmostApplication?.localizedName ?? "-", "visible:", panel.isVisible, "key:", panel.isKeyWindow, "query:", model.query, "pinned:", model.pinned, "shortcut ok:", !HotKey.failed, "screen:", model.screen, "responder:", panel.firstResponder.map { String(describing: type(of: $0)) } ?? "-", "frame:", panel.frame)
+                case "say": print(arg, "front:", NSWorkspace.shared.frontmostApplication?.localizedName ?? "-", "visible:", panel.isVisible, "key:", panel.isKeyWindow, "query:", model.query, "pinned:", model.pinned, "on top:", panel.level == .floating, "shortcut ok:", !HotKey.failed, "screen:", model.screen, "responder:", panel.firstResponder.map { String(describing: type(of: $0)) } ?? "-", "frame:", panel.frame)
                 case "icon":
                     let b = statusItem.button
                     print("icon visible:", statusItem.isVisible, "image:", b?.image?.size as Any, "frame:", b?.window?.frame as Any, "occluded:", b?.window.map { !$0.occlusionState.contains(.visible) } as Any)
