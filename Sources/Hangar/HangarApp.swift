@@ -88,7 +88,7 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         s?.copied = copy.at
         if let s { model.receive(s) }
         panel.show()
-        if s == nil { model.problem = secret ? "The app you copied from marked that as private, so it wasn't taken along." : "Nothing to take along. Copy something first (⌘C), then press \(HotKey.sendLabel)." }
+        if s == nil { model.problem = secret ? "The app you copied from marked that as private, so it wasn't pasted." : "Nothing to paste. Copy something first (⌘C), then press \(HotKey.sendLabel)." }
     }
 
     /// "Send to Hangar" in every app's Services menu: see Info.plist.
@@ -195,10 +195,10 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             it.state = i == HotKey.selected ? .on : .off
             shortcuts.addItem(it)
         }
-        let sub = NSMenuItem(title: HotKey.failed ? "Open Hangar With (\(HotKey.choices[HotKey.selected].label) is taken by another app)" : "Open Hangar With: \(HotKey.choices[HotKey.selected].label)", action: nil, keyEquivalent: "")
+        let sub = NSMenuItem(title: HotKey.failed ? "Open Hangar From Any App (\(HotKey.choices[HotKey.selected].label) is taken by another app)" : "Open Hangar From Any App: \(HotKey.choices[HotKey.selected].label)", action: nil, keyEquivalent: "")
         sub.submenu = shortcuts
         menu.addItem(sub)
-        let send = item("Open With What You Copied: \(HotKey.sendLabel)\(HotKey.sendFailed ? " (taken by another app)" : "")", #selector(toggleSend))
+        let send = item("Paste Into Hangar From Any App: \(HotKey.sendLabel)\(HotKey.sendFailed ? " (taken by another app)" : "")", #selector(toggleSend))
         send.state = HotKey.sends ? .on : .off
         menu.addItem(send)
         let editors = NSMenu()

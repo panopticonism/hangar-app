@@ -26,7 +26,7 @@ Rather work in your editor? [Hangar for VS Code](https://github.com/panopticonis
 | | |
 | --- | --- |
 | ⇧⌥Space | Show or hide Hangar (or click its menu bar icon) |
-| ⇧⌘Space | Open Hangar with what you've copied |
+| ⇧⌘Space | Paste what you copied into Hangar, from any app |
 | ⌘V | In the search: take a copied picture, file or several lines along |
 | ↑ ↓ ⏎, ⌘1–9 | Open a chat, ticket or review |
 | ⇥ | Attach a search result from an MCP server |
