@@ -1,15 +1,15 @@
 # Hangar for Mac
 
-Run several Claude Code sessions at once, from any app. Hangar is a search panel that opens with a shortcut: your chats, tickets and reviews, which Claude is waiting on you, and each Claude itself, right in the panel. Your editor is only for looking at the code.
+Run several Claude Code sessions at once, from any app. Hangar is a panel that opens with a shortcut: your chats, tickets and reviews on the left, with the ones that need you on top, and the Claude you pick on the right. Your editor is only for looking at the code.
 
 ![Hangar's panel: chats and tickets grouped by what needs you, with their branches, pull requests, CI and shortcuts](docs/screenshot.png)
 
 ## What it does
 
-- **Chats:** start a Claude by typing what you want, and come back to it any time. It's the real Claude Code, in a terminal.
+- **Chats:** start a Claude by typing what you want, and come back to it any time. It's the real Claude Code, in a terminal, next to your list. Stop on one and its Claude opens, and it keeps running until you quit Hangar.
 - **From any app:** copy an error, a message, a picture or a file and press ⇧⌘Space. Hangar opens with it, and you say what to do with it or pick the conversation it belongs in.
 - **Search:** also finds what was said in your conversations and, if you like, in your MCP servers that can search, such as notes or meetings. Pick them in Settings, under *Include in Search*.
-- **At a glance:** who's waiting on you, plus each one's branch, pull request, CI, issue and uncommitted files.
+- **At a glance:** who's waiting on you, plus each one's branches, pull requests, CI, issue and uncommitted files, also over several repos and with pull requests stacked on each other.
 - **In the menu bar:** the icon lights up with a count, green when a Claude has finished and orange when one is asking you something.
 - **Names:** tickets are named after what they're about, with the ID in a tag, and you can rename anything.
 - **Labels:** park what you can't finish yet, like *Waiting on someone*. It moves to the bottom until its Claude needs you.
@@ -35,8 +35,10 @@ Rather work in your editor? [Hangar for VS Code](https://github.com/panopticonis
 | ⌘B | Move a chat to a new branch |
 | ⌘J | Go to the next one that needs you |
 | ⌘K | From a conversation to the search, and back |
+| ⌘E | Hide or show the list next to a conversation |
 | ⌘D, ⌘O | Open its changes, or its folder, in your editor |
-| ⌘G, ⌘T | Open its pull request, or its Linear or GitHub issue (with ⇧, the second one) |
+| ⌘G, ⌘T | Open its pull request, or its Linear or GitHub issue |
+| 1–9 | Pick which one, when there are several |
 | ⌘S, ⇧⌘S | Terminal under the conversation, the next repo's |
 | ⌘R, ⌘L | Rename it, label it |
 | ⌘⌫, ⇧⌘⌫ | Delete it, or everything that's done |

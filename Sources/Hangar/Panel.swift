@@ -2,12 +2,15 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 
-private final class Panel: NSPanel {
+final class Panel: NSPanel {
+    #if DEBUG
+    override func constrainFrameRect(_ r: NSRect, to screen: NSScreen?) -> NSRect { SelfTest.active ? r : super.constrainFrameRect(r, to: screen) }
+    #endif
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
 
-/// The floating panel: small while searching, larger for a conversation. It takes the keyboard without
+/// The floating panel, the same size everywhere. It takes the keyboard without
 /// making Hangar the active app, so hiding it leaves you where you were.
 @MainActor
 final class PanelController: NSObject, NSWindowDelegate {
@@ -21,11 +24,12 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var placing = false
     private var hiddenAt = Date.distantPast
     private var monitor: Any?
-    static let listSize = NSSize(width: 860, height: 560)
+    private var clicks: Any?
+    static let size = NSSize(width: 1040, height: 680), minSize = NSSize(width: 860, height: 480)
 
     init(model: AppModel) {
         self.model = model
-        panel = Panel(contentRect: NSRect(origin: .zero, size: Self.listSize),
+        panel = Panel(contentRect: NSRect(origin: .zero, size: Self.size),
                       styleMask: [.nonactivatingPanel, .titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         super.init()
         panel.title = "Hangar"
@@ -38,7 +42,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.backgroundColor = Theme.background
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.delegate = self
-        let host = NSHostingView(rootView: RootView(model: model, pin: { [weak self] in self?.togglePin() }))
+        let host = NSHostingView(rootView: RootView(model: model, pin: { [weak self] in self?.togglePin() }, settings: { [weak self] in self?.showSettings() }))
         // The window decides the size, not the content
         host.sizingOptions = []
         panel.contentView = host
@@ -50,13 +54,19 @@ final class PanelController: NSObject, NSWindowDelegate {
         model.hasFocus = { [weak self] in self?.panel.firstResponder === $0 }
         model.onScreen = { [weak self] in self?.place() }
         model.terminalSize = { [weak self] in
-            guard let self else { return Self.listSize }
-            let s = self.conversationSize
-            return NSSize(width: s.width - 2 * TerminalHost.inset, height: s.height - ConversationView.headerHeight - TerminalHost.inset)
+            guard let self else { return Self.size }
+            let s = self.size
+            return NSSize(width: s.width - (self.model.expanded && self.inConversation ? 0 : MainView.listWidth) - TerminalHost.leading - TerminalHost.inset, height: s.height - 170)
         }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             guard let self, e.window === self.panel else { return e }
             return self.handle(e) ? nil : e
+        }
+        // Typing goes to Claude after a click in its terminal, so you're in that conversation then
+        clicks = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
+            if let self, e.window === self.panel, self.model.screen == .list, self.model.confirming == nil, let t = self.model.current, let s = self.model.sessions[t.id],
+               s.terminal.window === self.panel, s.terminal.bounds.contains(s.terminal.convert(e.locationInWindow, from: nil)) { self.model.openRow(self.model.highlighted) }
+            return e
         }
     }
 
@@ -66,12 +76,16 @@ final class PanelController: NSObject, NSWindowDelegate {
     func toggleFromMenuBar() { if Date().timeIntervalSince(hiddenAt) > 0.3 { toggle() } }
 
     func show() {
-        if !panel.isVisible { place(moveToMouse: true) }
+        if !panel.isVisible {
+            place(moveToMouse: true)
+            // On whoever needs you most
+            if model.screen == .list, model.query.isEmpty { model.highlighted = 0 }
+        }
         model.visible = true
         applyLevel(behind: false)
         #if DEBUG
-        // A scripted run stays out of your way: off the screen, without the keyboard
-        if SelfTest.active { panel.setFrameOrigin(NSPoint(x: -4000, y: 0)); panel.orderBack(nil); return }
+        // A scripted run stays out of your way: behind everything, without the keyboard
+        if SelfTest.active { panel.setFrameOrigin(SelfTest.place(panel)); panel.orderBack(nil); return }
         #endif
         // Hangar isn't the active app, so it would otherwise stay behind the one that is
         panel.orderFrontRegardless()
@@ -84,6 +98,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         returnTo = nil
         hiddenAt = Date()
         model.confirming = nil
+        model.stopPicking()
         model.goBack()
         model.visible = false
     }
@@ -102,11 +117,11 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     // MARK: Size and place
 
-    private var conversationSize: NSSize {
+    private var size: NSSize {
         let d = UserDefaults.standard
-        let w = d.double(forKey: "width"), h = d.double(forKey: "height")
+        let w = d.double(forKey: "panelWidth"), h = d.double(forKey: "panelHeight")
         let room = (panel.screen ?? NSScreen.main)?.visibleFrame.size ?? NSSize(width: 1200, height: 800)
-        return NSSize(width: min(w == 0 ? 980 : w, room.width), height: min(h == 0 ? 720 : h, room.height))
+        return NSSize(width: min(w == 0 ? Self.size.width : w, room.width), height: min(h == 0 ? Self.size.height : h, room.height))
     }
 
     private var inConversation: Bool { if case .conversation = model.screen { true } else { false } }
@@ -115,8 +130,8 @@ final class PanelController: NSObject, NSWindowDelegate {
         let mouse = NSEvent.mouseLocation
         let screen = (moveToMouse && !model.pinned ? NSScreen.screens.first { $0.frame.contains(mouse) } : panel.screen) ?? NSScreen.main
         guard let area = screen?.visibleFrame else { return }
-        let size = inConversation ? conversationSize : Self.listSize
-        // The top edge stays put as it grows; a fresh one opens in the upper part of the screen
+        let size = size
+        // A fresh one opens in the upper part of the screen
         let fresh = !panel.isVisible && !model.pinned
         let top = fresh ? area.maxY - area.height * 0.14 : panel.frame.maxY
         let midX = fresh ? area.midX : panel.frame.midX
@@ -124,19 +139,18 @@ final class PanelController: NSObject, NSWindowDelegate {
         f.origin.x = min(max(f.minX, area.minX), area.maxX - f.width)
         f.origin.y = min(max(f.minY, area.minY), area.maxY - f.height)
         #if DEBUG
-        if SelfTest.active { f.origin = NSPoint(x: -4000, y: 0) }
+        if SelfTest.active { f.origin = SelfTest.place(panel) }
         #endif
         placing = true
-        panel.minSize = inConversation ? NSSize(width: 560, height: 320) : Self.listSize
-        panel.maxSize = inConversation ? NSSize(width: 10000, height: 10000) : Self.listSize
+        panel.minSize = NSSize(width: min(Self.minSize.width, size.width), height: min(Self.minSize.height, size.height))
         panel.setFrame(f, display: true)
         placing = false
     }
 
     func windowDidResize(_: Notification) {
-        guard !placing, inConversation else { return }
-        UserDefaults.standard.set(panel.frame.width, forKey: "width")
-        UserDefaults.standard.set(panel.frame.height, forKey: "height")
+        guard !placing else { return }
+        UserDefaults.standard.set(panel.frame.width, forKey: "panelWidth")
+        UserDefaults.standard.set(panel.frame.height, forKey: "panelHeight")
     }
 
     func windowDidBecomeKey(_: Notification) { applyLevel(behind: false); model.refresh() }
@@ -156,6 +170,14 @@ final class PanelController: NSObject, NSWindowDelegate {
             default: break
             }
             return true
+        }
+        if let p = model.picking, model.current?.id == p.thread {
+            // ⌘ may still be down from the shortcut
+            if mods.isEmpty || mods == .command || mods == .shift, let n = e.charactersIgnoringModifiers.flatMap(Int.init) { model.pick(number: n); return true }
+            if key == kVK_Escape { model.stopPicking(); return true }
+            if e.charactersIgnoringModifiers?.uppercased() != p.key || mods != .command { model.stopPicking() }
+            // Not meant for Claude either
+            if !mods.contains(.command), model.screen != .list { return true }
         }
         if model.needsStart {
             switch key {
@@ -208,6 +230,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             case "s": model.toggleShell(); return true
             case "n": model.newChat(); return true
             case "p": togglePin(); return true
+            case "e": if inConversation { model.expanded.toggle() }; return true
             case "w": hide(); return true
             case ",": showSettings(); return true
             case "+", "=": model.fontSize += 1; return true
@@ -221,10 +244,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         if mods == [.command, .shift], model.screen == .list, key == kVK_Delete { model.askToCleanUp(); return true }
         if mods == [.command, .shift], !labelling, e.charactersIgnoringModifiers?.lowercased() == "n" { model.nameTicket(); return true }
         if mods == [.command, .shift], inConversation, e.charactersIgnoringModifiers?.lowercased() == "s" { model.nextShell(); return true }
-        if mods == [.command, .shift], let c = e.charactersIgnoringModifiers?.uppercased(), ["G", "T"].contains(c) {
-            _ = model.act(shortcut: "⇧⌘\(c)")
-            return true
-        }
         switch model.screen {
         case .list:
             // Enter and the arrows belong to an input method while it's composing

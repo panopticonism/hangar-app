@@ -364,7 +364,7 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     var t = try after("Stop")
     #expect(t.ready && t.state == .idle)
     t.label = "Later"
-    #expect(Search.heading(t) == "Ready for you")
+    #expect(Search.heading(t) == "Needs you")
     #expect(store.threads(running: [:]).first?.ready == false)
 }
 
@@ -608,4 +608,115 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     #expect(s.age() == nil)
     s.copied = Date(timeIntervalSince1970: 0)
     #expect(s.age(now: Date(timeIntervalSince1970: 50)) == nil && s.age(now: Date(timeIntervalSince1970: 750)) == "copied 12 min ago" && s.age(now: Date(timeIntervalSince1970: 7300)) == "copied 2 h ago")
+}
+
+private func pull(_ n: Int, _ branch: String, on base: String = "main", _ state: String = "OPEN") throws -> PullRequest {
+    try #require(PullRequest.parse(Data(#"{"number":\#(n),"state":"\#(state)","url":"https://github.com/me/app/pull/\#(n)","headRefName":"\#(branch)","baseRefName":"\#(base)"}"#.utf8)))
+}
+
+@Test func listsStacksFromTheBottomUp() throws {
+    func tree(_ repo: String, _ branch: String) -> Worktree { Worktree(repo: repo, repoDir: "/\(repo)", dir: "/\(repo)/\(branch)", branch: branch, root: "/") }
+    let all = [tree("web", "a-3"), tree("web", "a-1"), tree("web", "b"), tree("api", "x"), tree("web", "a-2")]
+    let pulls = ["/web/a-3": try pull(3, "a-3", on: "a-2"), "/web/a-1": try pull(1, "a-1"), "/web/a-2": try pull(2, "a-2", on: "a-1"), "/api/x": try pull(9, "x", on: "a-1")]
+    // One that's only on GitHub, below what's checked out in api
+    let lines = Line.all(all, pullRequests: pulls.merging(["/api/x": try pull(9, "x", on: "w")]) { $1 }, stacked: ["/api/x": [try pull(8, "w")]])
+    #expect(lines.map { "\($0.repo) \($0.depth) \($0.branch)" } == ["web 0 a-1", "web 1 a-2", "web 2 a-3", "web 0 b", "api 0 w", "api 1 x"])
+    #expect(lines.map { $0.worktree == nil } == [false, false, false, false, true, false])
+    // The same branch name in another repo isn't what it builds on
+    #expect(Line.all(all, pullRequests: pulls, stacked: [:]).last?.depth == 0)
+    // Each on top of the other: still listed, once
+    let circle = Line.all([tree("web", "p"), tree("web", "q")], pullRequests: ["/web/p": try pull(1, "p", on: "q"), "/web/q": try pull(2, "q", on: "p")], stacked: [:])
+    #expect(circle.count == 2)
+}
+
+@Test func severalWorktreesInARepoAreToldApart() throws {
+    var t = HangarCore.Thread(id: "A-1", kind: .ticket, title: "A-1", folder: "/", root: "/", worktrees: [], session: nil, state: .stopped, pid: nil, at: .now)
+    t.worktrees = [("web", "feat/a-1-one"), ("web", "feat/a-1-two"), ("api", "feat/a-1-one")].map { Worktree(repo: $0.0, repoDir: "/\($0.0)", dir: "/\($0.0)/\($0.1)", branch: $0.1, root: "/") }
+    #expect(t.places.map(\.name) == ["web one", "web two", "api"])
+}
+
+@Test func openingAndClosingIsNotActivity() throws {
+    let p = try tempHome(), store = ThreadStore(paths: p)
+    let made = try store.newChat(root: p.home.path, title: "Hello")
+    try write(#"{"thread":"\#(made.id)","state":"done","session":"s","at":2000000000}"#, p.status.appending(path: "\(made.id).json"))
+    for event in ["SessionEnd", "SessionStart", "SessionEnd"] {
+        Hook.record(try #require(Hook.events[event]), thread: made.id, input: Data(#"{"session_id":"s"}"#.utf8), paths: p)
+        #expect(store.threads(running: [:]).first?.at == Date(timeIntervalSince1970: 2_000_000_000))
+    }
+    Hook.record("working", thread: made.id, input: Data(#"{"session_id":"s","hook_event_name":"UserPromptSubmit"}"#.utf8), paths: p)
+    #expect(try #require(store.threads(running: [:]).first).at < Date(timeIntervalSince1970: 2_000_000_000))
+}
+
+@Test func lookingAtANewTicketIsNotActivity() throws {
+    let p = try tempHome()
+    Hook.record("idle", thread: "ABC-1", input: Data(#"{"session_id":"s","hook_event_name":"SessionStart"}"#.utf8), paths: p)
+    let r = try JSONDecoder().decode(StatusRecord.self, from: Data(contentsOf: p.status.appending(path: "ABC-1.json")))
+    #expect(r.active == 0)
+}
+
+@Test func noticesAConversationResumedInATerminal() throws {
+    let p = try tempHome(), store = ThreadStore(paths: p)
+    var t = try store.newChat(root: p.home.path, title: "Hello")
+    t.session = "s"
+    let file = p.transcript(session: "s", folder: t.folder)
+    try write("{}\n", file)
+    #expect(!store.wentOnElsewhere(t))
+    let now = Date().timeIntervalSince1970
+    for (heard, went) in [(now, false), (now - 600, true)] {
+        try write(#"{"thread":"\#(t.id)","state":"ended","session":"s","at":\#(heard)}"#, p.status.appending(path: "\(t.id).json"))
+        #expect(store.wentOnElsewhere(t) == went)
+    }
+}
+
+@Test func countsAClaudeStillInItsShell() throws {
+    let p = try tempHome()
+    let t = try ThreadStore(paths: p).newChat(root: p.home.path, title: "Hello")
+    #expect(Launch.starting(["zsh"] + (try Launch(t, paths: p)).args) == t.id)
+    #expect(Launch.starting(["-zsh"] + Launch.shell(in: "/").args) == nil)
+    #expect(Launch.starting(["zsh", "-c", "claude"]) == nil)
+}
+
+@Test func followsStacksOnGitHub() throws {
+    let p = try tempHome(), repo = p.home.appending(path: "web").path
+    let pr = { (n: Int, branch: String, base: String) in
+        #"{"number":\#(n),"state":"OPEN","title":"","url":"https://github.com/a/web/pull/\#(n)","headRefName":"\#(branch)","baseRefName":"\#(base)"}"#
+    }
+    // 1 ← 2 ← 3, 4 and 5 on each other in a circle, and 6 from develop with 7 going into it
+    let all = [pr(1, "a", "main"), pr(2, "b", "a"), pr(3, "c", "b"), pr(4, "x", "y"), pr(5, "y", "x"), pr(6, "develop", "main"), pr(7, "z", "develop")]
+    try write("[\(all.joined(separator: ","))]", p.home.appending(path: "prs.json"))
+    try write("""
+    #!/usr/bin/python3 -I
+    import json, sys
+    a = sys.argv[1:]; all = json.load(open("\(p.home.path)/prs.json"))
+    if a[1] == "list": print(json.dumps([q for q in all if q["baseRefName"] == a[a.index("--base") + 1]])); sys.exit()
+    m = [q for q in all if q["headRefName"] == a[-1]]
+    if a[-1] == "gone" or not m: sys.exit("no pull requests found")
+    print(json.dumps(m[0]))
+    """, p.home.appending(path: "tools/gh"))
+    try sh("chmod +x '\(p.home.path)/tools/gh'; git init -q '\(repo)'")
+    setenv("HANGAR_TOOLS", p.home.appending(path: "tools").path, 1)
+    defer { unsetenv("HANGAR_TOOLS") }
+    func stack(_ branch: String, known: Set<String> = []) throws -> [Int]? {
+        guard case .found(let q) = PullRequest.look(url: branch, dir: repo) else { throw CancellationError() }
+        return PullRequest.stack(of: q, dir: repo, known: known)?.map(\.number).sorted()
+    }
+    #expect(try stack("b") == [1, 3])
+    #expect(try stack("c") == [1, 2])
+    #expect(try stack("b", known: ["a", "b"]) == [3])
+    #expect(try stack("x") == [5])
+    #expect(try stack("develop") == [])
+}
+
+@Test func aHelperLeftByTheShellIsNotAClaude() async throws {
+    // The same arguments and name, once leading its own session, as in a terminal, and once not
+    for (name, leads) in [("leads-\(UUID())", true), ("helper-\(UUID())", false)] {
+        let p = Process()
+        p.executableURL = URL(filePath: "/usr/bin/perl")
+        p.arguments = ["-MPOSIX", "-e", "if (fork) { wait; exit } \(leads ? "POSIX::setsid();" : "") exec @ARGV", "/bin/zsh", "-f", "-c", "sleep 4; :", "hangar \(name)"]
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        try await Task.sleep(for: .seconds(1))
+        #expect((Running.claudes()[name] != nil) == leads)
+        p.terminate()
+    }
 }

@@ -22,6 +22,10 @@ enum Action: Identifiable, Equatable {
         case .delete: "Delete"
         }
     }
+    /// Next to its shortcut.
+    var short: String {
+        switch self { case .ticket: "Branch"; case .changes: "Changes"; case .pullRequest: "PR"; case .issue: "Issue"; case .folder: "Folder"; case .name: "Rename"; case .label: "Label"; case .delete: "Delete" }
+    }
     var icon: String {
         switch self {
         case .ticket: "arrow.triangle.branch"
@@ -34,9 +38,7 @@ enum Action: Identifiable, Equatable {
         case .delete: "trash"
         }
     }
-    /// Pull requests and issues are opened from the row's facts instead.
-    var hasButton: Bool { switch self { case .pullRequest, .issue: false; default: true } }
-    /// With ⌘. A second pull request or issue is with ⇧ too.
+    /// With ⌘.
     var key: String {
         switch self { case .ticket: "B"; case .changes: "D"; case .pullRequest: "G"; case .issue: "T"; case .folder: "O"; case .name: "R"; case .label: "L"; case .delete: "⌫" }
     }
@@ -50,6 +52,10 @@ final class Session: NSObject, @preconcurrency LocalProcessTerminalViewDelegate 
     let folder: String
     @ObservationIgnored let terminal: LocalProcessTerminalView
     private(set) var running = true
+    /// Whether it has drawn its first screen. Until then it's an empty terminal, then one filling up.
+    private(set) var drawn = false
+    @ObservationIgnored private var settling: Task<Void, Never>?
+    @ObservationIgnored private var lastWrote = Date()
     @ObservationIgnored let began = Date()
     private(set) var exitCode: Int32?
     @ObservationIgnored var onExit: () -> Void = {}
@@ -57,14 +63,44 @@ final class Session: NSObject, @preconcurrency LocalProcessTerminalViewDelegate 
     init(id: String, launch: Launch, size: NSSize, fontSize: CGFloat) {
         self.id = id
         folder = launch.folder
-        terminal = LocalProcessTerminalView(frame: NSRect(origin: .zero, size: size))
+        terminal = LocalProcessTerminalView(frame: NSRect(origin: .zero, size: size), options: TerminalOptions(scrollback: 10_000))
         super.init()
+        // In step with the fingers, a long conversation takes forever
+        terminal.scrollSensitivity = 2
+        terminal.setProcessOutputHandler { [weak self] in Task { @MainActor in self?.wrote() } }
         terminal.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
         terminal.nativeBackgroundColor = Theme.background
         terminal.nativeForegroundColor = Theme.text
         terminal.caretColor = Theme.accent
         terminal.processDelegate = self
         terminal.startProcess(executable: launch.executable, args: launch.args, environment: launch.environment, currentDirectory: launch.folder)
+    }
+
+    /// Drawn once it pauses with something to see: at first it only sets up the terminal. One that's
+    /// working right away never pauses, so not much later either way.
+    private func wrote() {
+        lastWrote = Date()
+        guard !drawn, settling == nil else { return }
+        settling = Task { [weak self] in
+            var seen: Date?
+            while true {
+                try? await Task.sleep(for: .milliseconds(60))
+                guard let self, !self.drawn else { return }
+                let quiet = -self.lastWrote.timeIntervalSinceNow
+                if seen == nil, self.hasText { seen = Date() }
+                if seen.map({ quiet > 0.12 || -$0.timeIntervalSinceNow > 0.8 }) ?? (quiet > 6) { break }
+            }
+            self?.reveal()
+        }
+    }
+
+    private var hasText: Bool {
+        terminal.visibleRowsText(0..<terminal.terminalDimensions.rows).joined().count(where: { !$0.isWhitespace }) >= 40
+    }
+
+    private func reveal() {
+        drawn = true
+        terminal.setProcessOutputHandler(nil)
     }
 
     func stop() { if running { terminal.terminate() } }
@@ -89,6 +125,7 @@ final class Session: NSObject, @preconcurrency LocalProcessTerminalViewDelegate 
     private func ended(_ code: Int32?) {
         guard running else { return }
         running = false
+        reveal()
         exitCode = code
         onExit()
     }
@@ -163,9 +200,19 @@ final class AppModel {
     @ObservationIgnored var focus: (NSView) -> Void = { _ in }
     @ObservationIgnored var hasFocus: (NSView) -> Bool = { _ in false }
     private(set) var screen = Screen.list
-    var query = "" { didSet { if query != oldValue, !isNamingTicket { highlighted = 0 }; if query != oldValue { searchFurther() } } }
+    var query = "" { didSet { if query != oldValue, !isNamingTicket { highlighted = 0 }; if query != oldValue { picking = nil; searchFurther() } } }
     var highlighted = 0
     var pinned = false
+    /// Which chat or ticket you're picking one of several for, and the action's key.
+    private(set) var picking: (thread: String, key: String)?
+    #if DEBUG
+    /// Told what would open, instead of opening it.
+    @ObservationIgnored var pretend: ((String) -> Void)?
+    #endif
+    /// Whether a conversation has the whole panel, without the list next to it.
+    var expanded = UserDefaults.standard.bool(forKey: "expanded") { didSet { UserDefaults.standard.set(expanded, forKey: "expanded") } }
+    /// Whether the list has what's done too, instead of how many.
+    var showsDone = false
     /// Shown for a few seconds.
     var problem: String? {
         didSet {
@@ -190,6 +237,8 @@ final class AppModel {
     @ObservationIgnored private var before: (screen: Screen, query: String, row: Int) = (.list, "", 0)
     /// By link for one a conversation names, by folder for a worktree's branch.
     private(set) var pullRequests: [String: PullRequest] = [:]
+    /// The others in the stack of a worktree's pull request, by folder.
+    private(set) var stacked: [String: [PullRequest]] = [:]
     private(set) var changed: [String: Int] = [:]
     private(set) var issues: [String: Issue] = [:]
     @ObservationIgnored private var clearing: Task<Void, Never>?
@@ -207,11 +256,22 @@ final class AppModel {
     /// Gets the panel out of the way of what's opening, and back when that fails.
     @ObservationIgnored var stepAside: () -> Void = {}
     @ObservationIgnored var comeBack: () -> Void = {}
+    /// Of the last conversation shown: started at another size, Claude draws everything twice.
+    @ObservationIgnored var lastSize: NSSize?
     @ObservationIgnored var terminalSize: () -> NSSize = { NSSize(width: 900, height: 600) }
-    @ObservationIgnored var visible = false { didSet { if visible { refresh() } } }
+    var visible = false { didSet { if visible { refresh() } } }
     @ObservationIgnored private var lastConversation: String?
     @ObservationIgnored private var refreshing = false
-    @ObservationIgnored private var opening = false
+    /// Which one is being started.
+    private(set) var opening: String?
+    /// The one you wanted open meanwhile.
+    @ObservationIgnored private var openNext: String?
+    /// Ones whose Claude you exited: they start again when you open them, not by being looked at.
+    private(set) var exited: Set<String> = []
+    /// Being made, moved or deleted. No Claude may start in them meanwhile.
+    private(set) var changing: Set<String> = []
+    @ObservationIgnored private var stackedUp: [String: Date] = [:]
+    @ObservationIgnored private var counting = false
     #if DEBUG
     @ObservationIgnored private let store = ThreadStore(paths: .current)
     #else
@@ -244,15 +304,28 @@ final class AppModel {
     /// With something sent and nothing typed, starting something new comes first.
     var rows: [Row] {
         let found = results.map(Row.thread), new = offers.map(Row.offer)
-        if newChatTitle == nil { return new + found }
+        if newChatTitle == nil { return new + (showsDone ? found : found.filter { r in r.thread.map { Search.group($0) != .done || $0.id == onScreenNow } ?? true }) }
         let shown = Set(results.map(\.id))
         let said = said.filter { !shown.contains($0.thread) }.prefix(3).compactMap { m in thread(m.thread).map { Row.said($0, m.line) } }
         return found + new + said + self.found.sorted { $0.key < $1.key }.flatMap { $0.value.prefix(3) }.map(Row.found)
     }
     var rowCount: Int { rows.count }
+    var done: [Thread] { threads.filter { Search.group($0) == .done } }
+    /// The row next to what's on screen.
+    var selected: Int {
+        guard let id = onScreenNow else { return highlighted }
+        return rows.firstIndex { $0.id == id } ?? -1
+    }
+    /// What the right side shows: the conversation you're in, or the highlighted row.
+    var shown: Row? {
+        if let id = onScreenNow { return thread(id).map(Row.thread) }
+        let r = rows
+        return r.indices.contains(highlighted) ? r[highlighted] : nil
+    }
     func thread(_ id: String) -> Thread? { threads.first { $0.id == id } }
 
     func move(_ by: Int) {
+        picking = nil
         let count = switch screen { case .label: labelChoices.count; case .newTicket: repos.count; default: rowCount }
         guard count > 0 else { return }
         highlighted = min(max(highlighted + by, 0), count - 1)
@@ -267,6 +340,21 @@ final class AppModel {
         case .offer(.chat(let t)): newChat(t)
         case .offer(.ticket): nameTicket()
         case .offer(.review(let l)): review(l)
+        }
+    }
+
+    /// The first click shows it, unless its Claude is here to be typed to; the next one opens it.
+    func clickRow(_ i: Int) {
+        let r = rows
+        guard r.indices.contains(i) else { return }
+        picking = nil
+        switch r[i] {
+        case .offer: openRow(i)
+        case .thread(let t) where sent == nil && sessions[t.id]?.running == true: openRow(i)
+        default:
+            if screen == .list, highlighted == i { openRow(i); return }
+            if screen != .list { show(.list) }
+            highlighted = i
         }
     }
 
@@ -389,6 +477,7 @@ final class AppModel {
             problem = "Its Claude is running in another app, so this can't go there."
             return false
         }
+        guard !changing.contains(t.id) else { problem = "Hangar is still working on it. Try again in a moment."; return false }
         held[t.id] = takeSent()
         return true
     }
@@ -470,26 +559,25 @@ final class AppModel {
             t.finished = isFinished(t)
             return t
         }
+        // One that was running elsewhere may only be restarting there, so it's yours to start
+        for t in threads where t.pid != nil && sessions[t.id] == nil && next.contains(where: { $0.id == t.id && $0.pid == nil }) { exited.insert(t.id) }
         if next != threads { threads = next }
+        if case .elsewhere(let t, _) = screen, thread(t.id)?.pid == nil { show(.list) }
         if start != self.start { self.start = start }
         loaded = true
         lookUp()
-        if highlighted > 0, let current, let i = rows.firstIndex(where: { $0.id == current }), i != highlighted { highlighted = i }
+        if let current, let i = rows.firstIndex(where: { $0.id == current }), i != highlighted { highlighted = i }
         deliver()
         onChange()
     }
 
-    /// The keys of everything you can do with it, as shown: "⌘G", "⇧⌘G".
-    func shortcut(_ a: Action, on t: Thread) -> String? {
-        let same = actions(for: t).filter { $0.key == a.key }
-        switch same.firstIndex(of: a) { case 0: return "⌘\(a.key)"; case 1: return "⇧⌘\(a.key)"; default: return nil }
-    }
-
     // MARK: Pull requests, CI and changes
 
+    /// Its branches by repo, stacked ones under what they build on.
+    func lines(of t: Thread) -> [Line] { t.review == nil ? Line.all(t.worktrees, pullRequests: pullRequests, stacked: stacked) : [] }
     func pullRequests(of t: Thread) -> [PullRequest] {
         var seen = Set<URL>()
-        return ((t.review == nil ? t.worktrees.map(\.dir) : []) + [t.prURL].compactMap { $0 }).compactMap { pullRequests[$0] }.filter { seen.insert($0.url).inserted }
+        return (lines(of: t).map(\.pullRequest) + [t.prURL.flatMap { pullRequests[$0] }]).compactMap { $0 }.filter { seen.insert($0.url).inserted }
     }
     func issues(of t: Thread) -> [Issue] {
         let linked = pullRequests(of: t).flatMap(\.issues)
@@ -503,40 +591,57 @@ final class AppModel {
         (t.kind == .chat && t.folder == start && t.worktrees.isEmpty ? [.ticket] : []) + (t.places.isEmpty ? [] : [.changes]) + pullRequests(of: t).map(Action.pullRequest) + issues(of: t).map(Action.issue) + [.folder, .name, .label, .delete]
     }
 
-    /// Asks git and GitHub about what's listed. Open pull requests are looked at every minute or so while
+    private func countChanges() {
+        let dirs = Set(threads.flatMap { $0.places.map(\.dir) })
+        guard visible, !counting, !dirs.isEmpty else { return }
+        counting = true
+        Task {
+            let counts = await Task.detached { dirs.reduce(into: [String: Int]()) { $0[$1] = Changes.count(in: $1) } }.value
+            counting = false
+            if counts != changed { changed = counts }
+        }
+    }
+
+    /// Asks GitHub about what's listed. Stacks change less often and cost a call per branch. Open pull requests are looked at every minute or so while
     /// you're looking, finished ones rarely.
     private func lookUp() {
+        countChanges()
         guard !looking else { return }
         let now = Date()
-        var due: [(key: String, url: String?, dir: String?)] = []
-        func want(_ key: String, url: String?, dir: String?) {
+        var due: [(key: String, url: String?, dir: String?, known: Set<String>, stack: Bool)] = []
+        func want(_ key: String, url: String?, dir: String?, known: Set<String> = []) {
             let wait: TimeInterval = pullRequests[key].map { $0.isOpen ? 60 : 1800 } ?? 120
-            if now.timeIntervalSince(lookedUp[key] ?? .distantPast) > (visible ? wait : max(wait, 600)) { due.append((key, url, dir)) }
+            if now.timeIntervalSince(lookedUp[key] ?? .distantPast) > (visible ? wait : max(wait, 600)) { due.append((key, url, dir, known, now.timeIntervalSince(stackedUp[key] ?? .distantPast) > 240)) }
         }
         for t in threads {
-            for w in t.worktrees where t.review == nil { want(w.dir, url: nil, dir: w.dir) }
+            for w in t.worktrees where t.review == nil { want(w.dir, url: nil, dir: w.dir, known: Set(t.worktrees.filter { $0.repoDir == w.repoDir }.map(\.branch))) }
             if let u = t.prURL { want(u, url: u, dir: nil) }
         }
-        let dirs = visible ? Set(threads.flatMap { $0.places.map(\.dir) }) : []
         let workspace = UserDefaults.standard.string(forKey: "linearWorkspace")
         let tickets = threads.filter { $0.kind == .ticket && (issues[$0.id] == nil) }.map { ($0.id, $0.worktrees.first?.repoDir) }
-        guard !(due.isEmpty && dirs.isEmpty && tickets.isEmpty) else { return }
+        guard !(due.isEmpty && tickets.isEmpty) else { return }
         looking = true
         Task {
             defer { looking = false }
-            let counts = await Task.detached { dirs.reduce(into: [String: Int]()) { $0[$1] = Changes.count(in: $1) } }.value
-            if !dirs.isEmpty, counts != changed { changed = counts }
             let named = await Task.detached {
                 tickets.reduce(into: [String: Issue]()) { $0[$1.0] = PullRequest.issue(ticket: $1.0, repoDir: $1.1, linearWorkspace: workspace) }
             }.value
             if !named.isEmpty { issues.merge(named) { $1 } }
             for start in stride(from: 0, to: due.count, by: 4) {
-                await withTaskGroup(of: (String, PullRequest.Lookup).self) { group in
+                await withTaskGroup(of: (String, PullRequest.Lookup, [PullRequest]?).self) { group in
                     for d in due[start..<min(start + 4, due.count)] {
-                        group.addTask { (d.key, PullRequest.look(url: d.url, dir: d.dir)) }
+                        group.addTask {
+                            let found = PullRequest.look(url: d.url, dir: d.dir)
+                            guard case .found(let p) = found, let dir = d.dir else { return (d.key, found, []) }
+                            return (d.key, found, !p.isOpen ? [] : d.stack ? PullRequest.stack(of: p, dir: dir, known: d.known) : nil)
+                        }
                     }
-                    for await (key, found) in group {
+                    for await (key, found, stack) in group {
                         lookedUp[key] = Date()
+                        if case .failed = found {} else if let stack {
+                            stackedUp[key] = Date()
+                            if stacked[key] ?? [] != stack { stacked[key] = stack }
+                        }
                         switch found {
                         case .found(let p):
                             if pullRequests[key] != p { pullRequests[key] = p }
@@ -564,26 +669,85 @@ final class AppModel {
         case .conversation(let id), .label(let id), .name(let id): thread(id)
         case .elsewhere(let t, _): t
         case .newTicket: nil
-        case .list: { let r = rows; return r.indices.contains(highlighted) ? r[highlighted].thread : nil }()
+        case .list: { let r = rows; return r.indices.contains(highlighted) ? { if case .said(let t, _) = $0 { t } else { $0.thread } }(r[highlighted]) : nil }()
         }
     }
 
     /// Whether there was one with that key.
     func act(shortcut: String) -> Bool {
-        guard let t = current, let a = actions(for: t).first(where: { self.shortcut($0, on: t) == shortcut }) else { return false }
-        act(a, on: t)
+        guard let t = current, let a = actions(for: t).first(where: { "⌘\($0.key)" == shortcut }) else { return false }
+        choose(a, on: t)
         return true
+    }
+
+    /// One of several that an action can be about.
+    struct Target { var number: Int, id: String, open: @MainActor () -> Void }
+
+    /// Numbered as listed, so a branch has the same number for its pull request, changes and folder.
+    func targets(_ key: String, of t: Thread) -> [Target] {
+        let lines = lines(of: t)
+        switch key {
+        case "D", "O":
+            let places = t.places
+            return lines.enumerated().compactMap { i, l in
+                guard let w = l.worktree, let p = places.first(where: { $0.dir == w.dir }) else { return nil }
+                return Target(number: i + 1, id: l.id) { [weak self] in if key == "D" { self?.openChanges(t, in: p) } else { self?.openInEditor([p.dir]) } }
+            }
+        case "G":
+            let listed = lines.enumerated().compactMap { i, l in l.pullRequest.map { p in Target(number: i + 1, id: p.url.absoluteString) { [weak self] in self?.visit(p.url) } } }
+            let rest = pullRequests(of: t).filter { p in !lines.contains { $0.pullRequest?.url == p.url } }
+            return listed + rest.enumerated().map { i, p in Target(number: lines.count + i + 1, id: p.url.absoluteString) { [weak self] in self?.visit(p.url) } }
+        case "T":
+            return issues(of: t).enumerated().map { i, s in Target(number: i + 1, id: s.url.absoluteString) { [weak self] in self?.visit(s.url) } }
+        default: return []
+        }
+    }
+
+    /// Does it, or asks for a number when there are several it can be about.
+    func choose(_ a: Action, on t: Thread) {
+        guard targets(a.key, of: t).count > 1 else { act(a, on: t); return }
+        if let p = picking, p == (t.id, a.key) { picking = nil; return }
+        problem = nil
+        // The numbers are on the right side, so it has to be the one there
+        if current?.id != t.id {
+            if screen != .list { show(.list) }
+            guard let i = rows.firstIndex(where: { $0.id == t.id }) else { return }
+            highlighted = i
+        }
+        picking = (t.id, a.key)
+    }
+
+    /// The numbers to show on this one, by what they're on.
+    func numbers(on t: Thread) -> [String: Int]? {
+        guard let p = picking, p.thread == t.id else { return nil }
+        return Dictionary(targets(p.key, of: t).map { ($0.id, $0.number) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    func pick(number: Int) {
+        guard let p = picking, let t = thread(p.thread), let target = targets(p.key, of: t).first(where: { $0.number == number }) else { return }
+        picking = nil
+        target.open()
+    }
+
+    func stopPicking() { picking = nil }
+
+    private func visit(_ url: URL) {
+        #if DEBUG
+        if let pretend { pretend(url.absoluteString); return }
+        #endif
+        stepAside()
+        NSWorkspace.shared.open(url)
     }
 
     func act(_ a: Action, on t: Thread) {
         confirming = nil
         switch a {
-        case .pullRequest(let p): stepAside(); NSWorkspace.shared.open(p.url)
-        case .issue(let i): stepAside(); NSWorkspace.shared.open(i.url)
+        case .pullRequest(let p): visit(p.url)
+        case .issue(let i): visit(i.url)
         case .folder:
-            let dirs = t.places.isEmpty ? [t.checkout?.dir ?? t.folder] : t.places.map(\.dir)
-            for d in dirs { openInEditor([d]) }
-        case .changes: openChanges(t)
+            if t.places.count > 1, let first = targets(a.key, of: t).first { first.open() } else { openInEditor([t.places.first?.dir ?? t.checkout?.dir ?? t.folder]) }
+        case .changes:
+            if let p = t.places.first { openChanges(t, in: p) }
         case .ticket: nameTicket(from: t)
         case .label: chooseLabel(t)
         case .name: rename(t)
@@ -592,6 +756,9 @@ final class AppModel {
     }
 
     private func openInEditor(_ paths: [String]) {
+        #if DEBUG
+        if let pretend { pretend("folder \(paths)"); return }
+        #endif
         guard let e = Editor.current else { problem = "No editor found. Pick one from the menu bar icon."; return }
         stepAside()
         e.open(paths) { [weak self] in self?.couldntOpen(e, $0) }
@@ -604,31 +771,29 @@ final class AppModel {
 
     /// Side by side, a tab per file, where the editor can. With too many files for tabs, or in another
     /// editor, as one patch next to the repo.
-    private func openChanges(_ t: Thread) {
+    func openChanges(_ t: Thread, in p: Repo) {
+        #if DEBUG
+        if let pretend { pretend("changes \(p.name)"); return }
+        #endif
         guard let e = Editor.current else { problem = "No editor found. Pick one from the menu bar icon."; return }
-        let bases = Dictionary(t.worktrees.compactMap { w in (pullRequest(for: w, of: t)?.base ?? t.review?.base).map { (w.dir, $0) } }, uniquingKeysWith: { a, _ in a })
+        let base = t.worktrees.first { $0.dir == p.dir }.flatMap { pullRequest(for: $0, of: t)?.base } ?? t.review?.base
         let folder = store.paths.changes
         let compares = e.compares
         Task {
-            var none = true
-            for p in t.places {
-                let (pairs, patch) = await Task.detached { () -> ([Changes.Pair], String?) in
-                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                    // Worktrees of different tickets can have the same name
-                    let own = folder.appending(path: Changes.name(for: p.dir))
-                    if compares, let pairs = Changes.pairs(of: p.dir, base: bases[p.dir], into: own, limit: 15) { return (pairs, nil) }
-                    let patch = Changes.patch(of: p.dir, base: bases[p.dir])
-                    let file = folder.appending(path: "\(p.name) changes.diff")
-                    guard !patch.isEmpty, (try? Data(patch.utf8).write(to: file, options: .atomic)) != nil else { return ([], nil) }
-                    return ([], file.path)
-                }.value
-                if !pairs.isEmpty {
-                    none = false
-                    stepAside()
-                    if let why = await e.compare(pairs, in: p.dir) { couldntOpen(e, why); return }
-                } else if let patch { none = false; openInEditor([p.dir, patch]) }
-            }
-            if none { problem = "No changes in \(t.places.map(\.name).joined(separator: ", "))." }
+            let (pairs, patch) = await Task.detached { () -> ([Changes.Pair], String?) in
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                // Worktrees of different tickets can have the same name
+                let own = folder.appending(path: Changes.name(for: p.dir))
+                if compares, let pairs = Changes.pairs(of: p.dir, base: base, into: own, limit: 15) { return (pairs, nil) }
+                let patch = Changes.patch(of: p.dir, base: base)
+                let file = folder.appending(path: "\(p.name.replacingOccurrences(of: "/", with: "-")) changes.diff")
+                guard !patch.isEmpty, (try? Data(patch.utf8).write(to: file, options: .atomic)) != nil else { return ([], nil) }
+                return ([], file.path)
+            }.value
+            if !pairs.isEmpty {
+                stepAside()
+                if let why = await e.compare(pairs, in: p.dir) { couldntOpen(e, why) }
+            } else if let patch { openInEditor([p.dir, patch]) } else { problem = "No changes in \(p.name)." }
         }
     }
 
@@ -758,8 +923,10 @@ final class AppModel {
             return
         }
         busy = "Making \(ticket.name)"
+        let ids = Set([ticket.name, chat].compactMap { $0 })
+        changing.formUnion(ids)
         Task {
-            defer { busy = nil }
+            defer { busy = nil; changing.subtract(ids) }
             if undecided {
                 do { try store.startTicket(ticket, typed: typed) } catch { problem = "Couldn't save the ticket: \(error.localizedDescription)"; return }
             }
@@ -780,6 +947,7 @@ final class AppModel {
             let here = isNamingTicket
             if here { show(.list) }
             guard let t = thread(ticket.name) else { problem = "\(ticket.name) is made, but isn't listed yet."; return }
+            changing.subtract(ids)
             let new = t.session == nil && t.pid == nil && sessions[t.id]?.running != true
             if chat == nil, new, let s = takeSent() { start(t, message: s.message(with: t.name ?? ""), showing: here); return }
             if chat == nil, !give(to: t) { return }
@@ -796,8 +964,9 @@ final class AppModel {
         busy = "Checking out \(link.label)"
         query = ""
         let paths = store.paths
+        changing.insert(link.id)
         Task {
-            defer { busy = nil }
+            defer { busy = nil; changing.remove(link.id) }
             switch await Task.detached(operation: { Review.start(link, root: root, paths: paths) }).value {
             case .failure(let p): problem = p.text
             case .success(let r):
@@ -834,8 +1003,11 @@ final class AppModel {
     /// Whether its Claude has exited, if it ran here.
     private func stop(_ id: String) async -> Bool {
         guard let s = sessions[id], s.running else { return true }
-        s.stop()
-        for _ in 0..<50 where s.running { try? await Task.sleep(for: .milliseconds(100)) }
+        // Again and again: the shell it starts in ignores the signal
+        for i in 0..<50 where s.running {
+            if i % 5 == 0 { s.stop() }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
         guard !s.running else { return false }
         // Its last hook still writes what it's doing
         try? await Task.sleep(for: .milliseconds(700))
@@ -845,12 +1017,12 @@ final class AppModel {
     /// A chat can go on after its pull request, so only tickets and reviews finish.
     private func isFinished(_ t: Thread) -> Bool {
         if let r = t.review { return pullRequests[r.url].map { !$0.isOpen } ?? false }
-        return !t.worktrees.isEmpty && changes(of: t) == 0 && t.worktrees.allSatisfy { pullRequests[$0.dir].map { !$0.isOpen } ?? false }
+        return !t.worktrees.isEmpty && changes(of: t) == 0 && lines(of: t).allSatisfy { $0.pullRequest.map { !$0.isOpen } ?? false }
     }
 
     func askToCleanUp() {
         guard busy == nil else { return }
-        let done = threads.filter { Search.group($0) == .done }
+        let done = done
         guard !done.isEmpty else { problem = "Nothing to clean up. Tickets and reviews are done when their pull requests are merged or closed."; return }
         busy = "Checking what's safe to delete"
         Task {
@@ -903,6 +1075,8 @@ final class AppModel {
     /// Returns what went wrong, if anything.
     private func delete(_ r: Removal) async -> String? {
         let id = r.thread.id, heads = heads(of: r.thread), paths = store.paths
+        guard changing.insert(id).inserted else { return "Hangar is still working on it." }
+        defer { changing.remove(id) }
         guard await stop(id) else { return "Its Claude didn't stop, so nothing was deleted." }
         // Someone may have opened it elsewhere while you were asked
         if await Task.detached(operation: { Running.claudes()[id] }).value != nil {
@@ -925,15 +1099,45 @@ final class AppModel {
 
     func open(_ id: String) {
         if sessions[id]?.running == true { show(.conversation(id)); return }
-        guard !opening else { return }
-        opening = true
+        guard !changing.contains(id) else { problem = "Hangar is still working on it. Try again in a moment."; return }
+        guard opening == nil else { openNext = id; return }
+        launch(id, showing: true)
+    }
+
+    /// Starts its Claude to be seen next to the list, once you've stopped on it.
+    func wake(_ id: String) {
+        guard visible, screen == .list, opening == nil, let t = thread(id), startsByLooking(t) else { return }
+        launch(id, showing: false)
+    }
+
+    /// Not one without a conversation, one you've exited, or one that's taken.
+    func startsByLooking(_ t: Thread) -> Bool {
+        t.session != nil && t.pid == nil && sessions[t.id] == nil && !exited.contains(t.id) && !changing.contains(t.id)
+    }
+
+    private func launch(_ id: String, showing: Bool) {
+        opening = id
         Task {
-            defer { opening = false }
+            defer {
+                opening = nil
+                if let next = openNext { openNext = nil; open(next) }
+            }
             // Looked up now, not from the last refresh: two Claudes on one conversation would each
             // save over the other
             await load()
-            guard let t = thread(id) else { problem = "That chat is gone."; return }
-            if let pid = t.pid { show(.elsewhere(t, app: Running.app(of: pid))) } else { start(t) }
+            guard !changing.contains(id) else { return }
+            guard let t = thread(id) else { if showing { problem = "That chat is gone." }; return }
+            if sessions[id]?.running == true { if showing { show(.conversation(id)) }; return }
+            if !showing {
+                guard startsByLooking(t) else { return }
+                let store = store
+                if await Task.detached(operation: { store.wentOnElsewhere(t) }).value { exited.insert(id); return }
+                guard startsByLooking(t) else { return }
+            }
+            // Reading everything takes a moment, in which another app can have started it
+            let pid = await Task.detached { Running.claudes()[id] }.value
+            guard sessions[id]?.running != true, !changing.contains(id) else { return }
+            if let pid { if showing { show(.elsewhere(t, app: Running.app(of: pid))) } } else { start(t, showing: showing) }
         }
     }
 
@@ -972,32 +1176,45 @@ final class AppModel {
     }
 
     private func start(_ t: Thread, message: String? = nil, showing: Bool = true) {
+        guard sessions[t.id]?.running != true else { if showing { show(.conversation(t.id)) }; return }
         do {
             let launch = try Launch(t, paths: store.paths, firstMessage: message, program: Bundle.main.executablePath)
-            let s = Session(id: t.id, launch: launch, size: terminalSize(), fontSize: fontSize)
+            let s = Session(id: t.id, launch: launch, size: lastSize ?? terminalSize(), fontSize: fontSize)
             s.onExit = { [weak self, weak s] in
-                guard let self, let s else { return }
+                guard let self, let s, self.sessions[s.id] === s else { return }
                 // After /exit there's nothing left to see; after a failure, what it said stays up
                 if s.exitCode == 0 {
                     self.sessions[s.id] = nil
+                    self.exited.insert(s.id)
                     if self.lastConversation == s.id { self.lastConversation = nil }
                     if self.screen == .conversation(s.id) { self.show(.list) }
                 }
                 self.refresh()
             }
             sessions[t.id] = s
+            exited.remove(t.id)
             if showing { show(.conversation(t.id)) } else { refresh() }
-        } catch { problem = "Couldn't start Claude: \(error.localizedDescription)" }
+        } catch {
+            exited.insert(t.id)
+            problem = "Couldn't start Claude: \(error.localizedDescription)"
+        }
     }
 
     func show(_ next: Screen) {
         problem = nil
         confirming = nil
+        picking = nil
         if case .conversation(let id) = next { lastConversation = id }
         shellTakesKeys = false
+        let from = onScreenNow
         if next == .list || screen == .list { query = ""; highlighted = 0 }
         screen = next
+        if next == .list, let i = rows.firstIndex(where: { $0.id == from }) { highlighted = i }
         onScreen()
+        // It may have been showing next to the list already
+        if case .conversation(let id) = next, let t = sessions[id]?.terminal {
+            DispatchQueue.main.async { [weak self] in if self?.screen == next, t.window != nil { self?.focus(t) } }
+        }
         refresh()
     }
 
@@ -1009,7 +1226,6 @@ final class AppModel {
 
     /// ⌘J: to the next one that needs you.
     func jump() {
-        guard !opening else { return }
         if let t = Search.next(threads, after: onScreenNow, passed: &passed) { open(t.id) }
         else { problem = onScreenNow == nil ? "Nothing needs you right now." : "Nothing else needs you right now." }
     }

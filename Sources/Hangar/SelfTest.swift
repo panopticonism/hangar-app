@@ -8,12 +8,19 @@ import HangarCore
 enum SelfTest {
     static let active = ProcessInfo.processInfo.environment["HANGAR_SCRIPT"] != nil
 
+    /// One pixel is left on the screen: macOS doesn't paint a window that's all the way off.
+    static func place(_ w: NSWindow) -> NSPoint {
+        let s = NSScreen.screens.map(\.frame).min { $0.minX < $1.minX } ?? .zero
+        return NSPoint(x: s.minX - w.frame.width + 1, y: s.minY)
+    }
+
     static var copied: (NSPasteboard) -> Void = { _ in }
     private static let board = NSPasteboard(name: .init("hangar-selftest-copy"))
 
     static func run(panel: NSWindow, model: AppModel, statusItem: NSStatusItem) {
         guard let script = ProcessInfo.processInfo.environment["HANGAR_SCRIPT"] else { return }
         setvbuf(stdout, nil, _IOLBF, 0)
+        model.pretend = { print("opens:", $0) }
         Task {
             for step in script.split(separator: "|") {
                 let parts = step.split(separator: ":", maxSplits: 1).map(String.init)

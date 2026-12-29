@@ -48,6 +48,7 @@ public enum Hook {
         let now = Date().timeIntervalSince1970.rounded(.down)
         let going = ["working", "needs-input"].contains(last?.state) && i?.hook_event_name != "UserPromptSubmit"
         var r = StatusRecord(thread: thread, state: state, session: session.isEmpty ? known : session, at: now)
+        r.active = ["idle", "ended"].contains(state) ? last.map { $0.active ?? $0.at ?? 0 } ?? 0 : now
         r.turn = going ? last?.turn ?? now : now
         r.since = state == "working" ? r.turn : now
         r.tool = i?.hook_event_name == "PreToolUse" ? i?.tool_name : nil

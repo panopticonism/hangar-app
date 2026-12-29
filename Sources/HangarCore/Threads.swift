@@ -67,7 +67,15 @@ public struct Thread: Identifiable, Sendable, Equatable {
     }
     /// The folders its changes are in.
     public var places: [Repo] {
-        worktrees.isEmpty ? checkout.map { $0.hasGit ? [$0] : [] } ?? [] : worktrees.map { Repo(name: $0.repo, dir: $0.dir) }
+        worktrees.isEmpty ? checkout.map { $0.hasGit ? [$0] : [] } ?? [] : worktrees.map { w in
+            // With several in one repo, its name alone doesn't say which
+            let branches = worktrees.filter { $0.repoDir == w.repoDir }.map(\.branch)
+            guard branches.count > 1 else { return Repo(name: w.repo, dir: w.dir) }
+            // Without what they all start with: "web payment" for feat/abc-1-payment
+            let same = branches.dropFirst().reduce(branches[0]) { $0.commonPrefix(with: $1) }
+            let own = w.branch.dropFirst(same.lastIndex { "-/_".contains($0) }.map { same.distance(from: same.startIndex, to: $0) + 1 } ?? 0)
+            return Repo(name: "\(w.repo) \(own)", dir: w.dir)
+        }
     }
 }
 
@@ -83,6 +91,8 @@ struct StatusRecord: Codable {
     var state: String
     var session: String?
     var at: Double?
+    /// When it last did something: starting and stopping it isn't that. Without one, `at`.
+    var active: Double?
     /// When it got into this state; for "working", when you last sent it something.
     var since: Double?
     var turn: Double?
@@ -136,6 +146,7 @@ public final class ThreadStore: @unchecked Sendable {
             // "done" is idle too: see ready
             return AgentState(rawValue: status[name]?.state ?? "") ?? .idle
         }
+        func last(_ name: String) -> Double { status[name].flatMap { $0.active ?? $0.at } ?? 0 }
         func session(_ name: String, own: String?, folder: String) -> String? {
             [status[name]?.session, own].compactMap { $0 }.filter { !$0.isEmpty }
                 .first { FileManager.default.fileExists(atPath: paths.transcript(session: $0, folder: folder).path) }
@@ -164,7 +175,7 @@ public final class ThreadStore: @unchecked Sendable {
             let title = f.title ?? c.title ?? "New chat"
             out.append(Thread(id: name, kind: .chat, title: title, folder: folder, root: folder, worktrees: made[name] ?? [],
                               session: s, state: state(name), pid: running[name],
-                              at: Date(timeIntervalSince1970: max(status[name]?.at ?? 0, c.at ?? 0)), checkout: f.checkout, prURL: f.prURL))
+                              at: Date(timeIntervalSince1970: max(last(name), c.at ?? 0)), checkout: f.checkout, prURL: f.prURL))
         }
 
         for r in reviews {
@@ -173,7 +184,7 @@ public final class ThreadStore: @unchecked Sendable {
             out.append(Thread(id: r.id, kind: .review, title: r.title, folder: r.root, root: r.root,
                               worktrees: there ? [Worktree(repo: r.repo, repoDir: r.repoDir, dir: r.dir, branch: r.branch, root: r.root)] : [],
                               session: s, state: state(r.id), pid: running[r.id],
-                              at: Date(timeIntervalSince1970: max(status[r.id]?.at ?? 0, r.at)), prURL: r.url, review: r))
+                              at: Date(timeIntervalSince1970: max(last(r.id), r.at)), prURL: r.url, review: r))
         }
 
         if let start {
@@ -184,9 +195,11 @@ public final class ThreadStore: @unchecked Sendable {
                 let f = facts(s, start)
                 let about = w?.about.flatMap { TicketName.words(typed: $0, ticket: name) } ?? f.title
                     ?? wts.first.flatMap { TicketName.words(in: $0.branch, ticket: name) }
+                // One nothing has happened in yet is as old as its worktrees
+                let at = [last(name), w?.at ?? 0].max().flatMap { $0 > 0 ? $0 : nil } ?? wts.compactMap { Self.made($0.dir) }.max() ?? 0
                 out.append(Thread(id: name, kind: .ticket, title: name, name: about, folder: start, root: start,
                                   worktrees: wts, session: s, state: state(name), pid: running[name],
-                                  at: Date(timeIntervalSince1970: max(status[name]?.at ?? 0, w?.at ?? 0)), prURL: f.prURL,
+                                  at: Date(timeIntervalSince1970: at), prURL: f.prURL,
                                   branch: w?.branch, about: w?.about))
             }
         }
@@ -220,6 +233,18 @@ public final class ThreadStore: @unchecked Sendable {
             return text.hasPrefix("[Request interrupted by user") && (at?.timeIntervalSince1970 ?? 0) >= since
         }
         return false
+    }
+
+    private static func made(_ dir: String) -> Double? {
+        (try? FileManager.default.attributesOfItem(atPath: dir)[.creationDate] as? Date)?.timeIntervalSince1970.rounded(.down)
+    }
+
+    /// Whether its conversation was written to after its own Claude last said something: then you've
+    /// resumed it in a terminal, where it may still be open.
+    public func wentOnElsewhere(_ t: Thread) -> Bool {
+        guard let s = t.session, let heard = lastHeard(t.id),
+              let wrote = try? FileManager.default.attributesOfItem(atPath: paths.transcript(session: s, folder: t.folder).path)[.modificationDate] as? Date else { return false }
+        return wrote.timeIntervalSince(heard) > 30
     }
 
     /// When its Claude's hooks last said something.

@@ -16,6 +16,7 @@ public struct PullRequest: Sendable, Equatable, Identifiable {
     public var state: State
     public var checks: Checks
     public var review: String
+    public var branch: String
     public var base: String
     /// The commit GitHub has.
     public var head: String
@@ -24,17 +25,26 @@ public struct PullRequest: Sendable, Equatable, Identifiable {
     public var isOpen: Bool { state == .open || state == .draft }
 
     public enum Lookup: Sendable { case found(PullRequest), none, failed }
+    private static let fields = "number,state,title,url,isDraft,reviewDecision,statusCheckRollup,headRefName,baseRefName,headRefOid,closingIssuesReferences,body,comments"
 
-    /// By its link, or the one for the branch checked out in `dir`.
+    /// By its link or branch, or the one for the branch checked out in `dir`.
     public static func look(url: String? = nil, dir: String? = nil) -> Lookup {
-        let fields = "number,state,title,url,isDraft,reviewDecision,statusCheckRollup,baseRefName,headRefOid,closingIssuesReferences,body,comments"
-        guard let r = Shell.run("gh", ["pr", "view"] + (url.map { [$0] } ?? []) + ["--json", fields], in: dir) else { return .none }
+        guard let r = Shell.run("gh", ["pr", "view", "--json", fields] + (url.map { ["--", $0] } ?? []), in: dir) else { return .none }
         if r.status == 0 { return parse(Data(r.out.utf8)).map(Lookup.found) ?? .failed }
         return r.err.contains(#/(?i)no (open )?pull requests? found|no git remotes found|remotes .*known GitHub host/#) ? .none : .failed
     }
 
-    static func parse(_ data: Data) -> PullRequest? {
-        guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let number = j["number"] as? Int,
+    /// The open ones into a branch.
+    static func list(base: String, dir: String) -> [PullRequest]? {
+        guard let r = Shell.run("gh", ["pr", "list", "--base", base, "--state", "open", "--limit", "10", "--json", fields], in: dir), r.status == 0,
+              let all = try? JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [[String: Any]] else { return nil }
+        return all.compactMap(parse)
+    }
+
+    static func parse(_ data: Data) -> PullRequest? { (try? JSONSerialization.jsonObject(with: data) as? [String: Any]).flatMap(parse) }
+
+    private static func parse(_ j: [String: Any]) -> PullRequest? {
+        guard let number = j["number"] as? Int,
               let url = (j["url"] as? String).flatMap(web) else { return nil }
         let state: State = switch j["state"] as? String {
         case "MERGED": .merged
@@ -49,7 +59,7 @@ public struct PullRequest: Sendable, Equatable, Identifiable {
         if let i = texts.lazy.compactMap(linearIssue).first { issues.append(i) }
         return PullRequest(number: number, title: j["title"] as? String ?? "", url: url, state: state,
                            checks: checks(j["statusCheckRollup"] as? [[String: Any]] ?? []), review: j["reviewDecision"] as? String ?? "",
-                           base: j["baseRefName"] as? String ?? "", head: j["headRefOid"] as? String ?? "", issues: issues)
+                           branch: j["headRefName"] as? String ?? "", base: j["baseRefName"] as? String ?? "", head: j["headRefOid"] as? String ?? "", issues: issues)
     }
 
     private static func web(_ s: String) -> URL? { URL(string: s).flatMap { $0.scheme == "https" ? $0 : nil } }

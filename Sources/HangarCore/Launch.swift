@@ -28,10 +28,19 @@ public struct Launch: Sendable {
         [[ -n "$4" ]] && a+=(-- "$4")
         exec claude "${a[@]}"
         """#
-        args = ["-l", "-i", "-c", script, "hangar", t.folder, file.path, t.session ?? "", t.session == nil ? firstMessage ?? "" : "",
+        args = ["-l", "-i", "-c", script, Self.shellName + t.id, t.folder, file.path, t.session ?? "", t.session == nil ? firstMessage ?? "" : "",
                 program.flatMap { Hook.settings(program: $0, reads: paths.sent.path) } ?? ""]
         folder = t.folder
         environment = Self.environment(from: inherited, name: t.id).map { "\($0.key)=\($0.value)" }
+    }
+
+    private static let shellName = "hangar "
+
+    /// The chat or ticket whose Claude a shell with these arguments is about to become. It's in them
+    /// because macOS keeps the environment of its own programs to itself.
+    static func starting(_ args: [String]) -> String? {
+        guard let i = args.firstIndex(of: "-c"), args.count > i + 2, args[i + 2].hasPrefix(shellName) else { return nil }
+        return String(args[i + 2].dropFirst(shellName.count))
     }
 
     /// An ordinary shell in a folder. It doesn't carry the chat's name: a Claude you start in it is your own.

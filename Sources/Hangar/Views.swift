@@ -43,38 +43,27 @@ extension Thread {
     }
     /// Whether it's your turn.
     var isYours: Bool { ready || state == .needsInput }
-    var hasRepoLines: Bool { worktrees.count > 1 }
-    /// How much taller those make it.
-    var repoLinesHeight: CGFloat { hasRepoLines ? CGFloat(worktrees.count) * 20 : 0 }
 }
 
-/// What its Claude is doing and for how long, in a column of its own. Only what's yours to do stands out.
+/// What its Claude is doing and for how long. Only what's yours to do stands out.
 struct StatusView: View {
     let thread: Thread
 
     var body: some View {
         HStack(spacing: 8) {
-            if thread.state != .stopped {
+            if thread.isYours || thread.state == .working {
                 HStack(spacing: 5) {
-                    Image(systemName: thread.icon).font(.system(size: thread.icon == "circle.fill" ? 5 : 9.5, weight: .bold)).frame(width: 12)
+                    Image(systemName: thread.icon).font(.system(size: 9.5, weight: .bold)).frame(width: 12)
                     Text(thread.word).font(.system(size: 11.5, weight: thread.isYours ? .semibold : .regular))
                 }
-                .foregroundStyle(thread.isYours || thread.state == .working ? thread.color : Theme.quiet)
+                .foregroundStyle(thread.color)
                 .padding(.leading, 6).padding(.trailing, 8)
                 .frame(height: 20)
                 .background(RoundedRectangle(cornerRadius: 5).fill(thread.isYours ? thread.color.opacity(0.16) : .clear))
                 .fixedSize()
             }
-            Spacer(minLength: 0)
-            let at = thread.since ?? thread.at
-            if at.timeIntervalSince1970 > 0 {
-                TimelineView(.periodic(from: .now, by: 30)) { now in
-                    Text(Self.short(now.date.timeIntervalSince(at))).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Theme.quiet)
-                }
-                .help(at.formatted(date: .abbreviated, time: .shortened))
-            }
+            AgeText(thread: thread)
         }
-        .frame(width: 124)
     }
 
     static func short(_ seconds: TimeInterval) -> String {
@@ -86,17 +75,16 @@ struct StatusView: View {
 struct RootView: View {
     let model: AppModel
     let pin: () -> Void
+    let settings: () -> Void
 
     var body: some View {
         Group {
             switch model.screen {
-            case .list: if model.needsStart { SetupView(model: model) } else { ListView(model: model) }
-            case .conversation(let id):
-                if let s = model.sessions[id] { ConversationView(model: model, session: s, pin: pin) }
+            case .list where model.needsStart: SetupView(model: model)
+            case .list, .conversation, .elsewhere: MainView(model: model, pin: pin, settings: settings)
             case .label(let id): if let t = model.thread(id) { LabelView(model: model, thread: t) }
             case .name(let id): if let t = model.thread(id) { NameView(model: model, thread: t) }
             case .newTicket(let chat): NewTicketView(model: model, chat: chat.flatMap(model.thread))
-            case .elsewhere(let t, let app): ElsewhereView(model: model, thread: t, app: app)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -132,12 +120,12 @@ struct RootView: View {
 /// What a chat or ticket is about: its repo and branch, tickets, pull requests with their CI, and changes.
 /// Each opens what it names.
 /// Lines tags up with where the title's letters look centred, between its capitals and its small letters.
-private extension VerticalAlignment {
+extension VerticalAlignment {
     enum Letters: AlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { d[VerticalAlignment.center] } }
     static let letters = VerticalAlignment(Letters.self)
 }
 
-private extension View {
+extension View {
     func letters(_ size: CGFloat) -> some View {
         let font = NSFont.systemFont(ofSize: size)
         return alignmentGuide(.letters) { $0[.firstTextBaseline] - (font.capHeight + font.xHeight) / 4 }
@@ -147,9 +135,6 @@ private extension View {
 struct FactsView: View {
     let model: AppModel
     let thread: Thread
-    /// Whether the shortcuts are about this one now.
-    let keys: Bool
-
     /// Tags go right after the title, everywhere. With several repos, each gets a line of its own under the rest.
     enum Part { case tags, summary, repos }
     var part = Part.summary
@@ -173,7 +158,13 @@ struct FactsView: View {
             if thread.kind == .ticket, thread.title != thread.id, !model.issues(of: thread).contains(where: { [thread.id, "#\(thread.id)"].contains($0.label) }) {
                 Label(thread.id, systemImage: "tag").labelStyle(Tight()).fixedSize()
             }
-            ForEach(model.issues(of: thread)) { i in link(.issue(i)) { Label(i.label, systemImage: "tag").labelStyle(Tight()) } }
+            ForEach(model.issues(of: thread)) { i in
+                HStack(spacing: 4) {
+                    Mark(model: model, icon: "tag", number: numbers?[i.url.absoluteString])
+                    link(.issue(i)) { Text(i.label) }
+                }
+                .opacity(faded(i.url.absoluteString))
+            }
             if let l = thread.label {
                 link(.label) { Label(l, systemImage: "bookmark.fill").labelStyle(Tight()).foregroundStyle(Theme.label) }
             }
@@ -182,44 +173,66 @@ struct FactsView: View {
 
     private var summary: some View {
         let changes = model.changes(of: thread)
-        let onLines = thread.hasRepoLines ? Set(thread.worktrees.compactMap { model.pullRequests[$0.dir]?.url }) : []
+        let lines = model.lines(of: thread), several = lines.count > 1
+        let onLines = several ? Set(lines.compactMap { $0.pullRequest?.url }) : []
         return HStack(spacing: 12) {
-            if !thread.hasRepoLines {
+            if !several {
                 Label(place, systemImage: thread.worktrees.isEmpty && thread.checkout == nil ? "folder" : "arrow.triangle.branch")
                     .labelStyle(Tight()).layoutPriority(-1)
             }
-            ForEach(model.pullRequests(of: thread).filter { !onLines.contains($0.url) }) { pullRequest($0) }
-            if changes > 0, !thread.hasRepoLines { changed(changes) }
+            ForEach(model.pullRequests(of: thread).filter { !onLines.contains($0.url) }) { p in
+                pullRequest(p, number: numbers?[p.url.absoluteString])
+                .opacity(faded(p.url.absoluteString))
+            }
+            if changes > 0, !several, let p = thread.places.first { changed(changes, in: p) }
         }
     }
 
     private var repos: some View {
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
-            ForEach(thread.worktrees, id: \.dir) { w in
+        let lines = model.lines(of: thread), places = thread.places
+        return Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+            ForEach(Array(lines.enumerated()), id: \.element.id) { i, l in
+                let id = numbers?[l.id] != nil ? l.id : l.pullRequest?.url.absoluteString ?? l.id
                 GridRow {
-                    Text(w.repo).foregroundStyle(Theme.ink.opacity(0.85))
-                    Label(w.branch, systemImage: "arrow.triangle.branch").labelStyle(Tight()).truncationMode(.middle)
+                    Text(i > 0 && lines[i - 1].repoDir == l.repoDir ? "" : l.repo).foregroundStyle(Theme.ink.opacity(0.85))
+                    HStack(spacing: 5) {
+                        Mark(model: model, icon: l.depth > 0 ? "arrow.turn.down.right" : "arrow.triangle.branch", number: numbers?[id])
+                        Text(l.branch).truncationMode(.middle)
+                    }
+                        .foregroundStyle(l.worktree == nil ? Theme.quiet : Theme.ink.opacity(0.85))
+                        .padding(.leading, CGFloat(min(l.depth, 6)) * 14)
+                        .help(l.worktree.map { "Worktree: \($0.dir)" } ?? "Part of the stack, without a worktree")
                     HStack(spacing: 12) {
-                        if let p = model.pullRequests[w.dir] { pullRequest(p) }
-                        if let n = model.changed[w.dir], n > 0 { changed(n) }
+                        if let p = l.pullRequest { pullRequest(p) }
+                        if let w = l.worktree, let n = model.changed[w.dir], n > 0, let p = places.first(where: { $0.dir == w.dir }) { changed(n, in: p) }
                     }
                     .fixedSize()
+                }
+                .frame(height: 14)
+                .opacity(faded(id))
+            }
+        }
+    }
+
+    private var numbers: [String: Int]? { model.numbers(on: thread) }
+    /// While you pick, what can't be picked steps back.
+    private func faded(_ id: String) -> Double { numbers.map { $0[id] == nil ? 0.35 : 1 } ?? 1 }
+
+    private func pullRequest(_ p: PullRequest, number: Int? = nil) -> some View {
+        HStack(spacing: 4) {
+            Mark(model: model, icon: "arrow.triangle.pull", number: number)
+            link(.pullRequest(p)) {
+                HStack(spacing: 5) {
+                    Text(String("#\(p.number)"))
+                    if let ci = p.ci { Image(systemName: ci.icon).foregroundStyle(ci.color); Text(ci.label).foregroundStyle(ci.color) } else { Text(p.word) }
                 }
             }
         }
     }
 
-    private func pullRequest(_ p: PullRequest) -> some View {
-        link(.pullRequest(p)) {
-            HStack(spacing: 5) {
-                Label(String("#\(p.number)"), systemImage: "arrow.triangle.pull").labelStyle(Tight())
-                if let ci = p.ci { Image(systemName: ci.icon).foregroundStyle(ci.color); Text(ci.label).foregroundStyle(ci.color) } else { Text(p.word) }
-            }
-        }
-    }
-
-    private func changed(_ n: Int) -> some View {
-        link(.changes) { Label("\(n) changed", systemImage: "plus.forwardslash.minus").labelStyle(Tight()) }
+    private func changed(_ n: Int, in p: Repo) -> some View {
+        Button { model.openChanges(thread, in: p) } label: { HStack(spacing: 4) { Mark(model: model, icon: "plus.forwardslash.minus", number: nil); Text("\(n) changed") }.contentShape(Rectangle()) }
+            .buttonStyle(.plain).fixedSize().help(Action.changes.title)
     }
 
     private var place: String {
@@ -230,12 +243,7 @@ struct FactsView: View {
 
     private func link(_ a: Action, @ViewBuilder label: () -> some View) -> some View {
         Button { model.act(a, on: thread) } label: {
-            HStack(spacing: 5) {
-                label()
-                // The rest have theirs under their button
-                if keys, !a.hasButton, let k = model.shortcut(a, on: thread) { KeyText(key: k) }
-            }
-            .contentShape(Rectangle())
+            label().contentShape(Rectangle())
         }
             .buttonStyle(.plain).fixedSize().help(a.title)
     }
@@ -261,6 +269,25 @@ extension PullRequest {
     }
 }
 
+/// What something is, or while you pick, the number to press for it. The same size, so nothing moves.
+private struct Mark: View {
+    let model: AppModel
+    let icon: String
+    let number: Int?
+
+    var body: some View {
+        if let number {
+            Button { model.pick(number: number) } label: {
+                Text("\(number)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.ink)
+                    .frame(width: 15, height: 15)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(SwiftUI.Color.white.opacity(0.16)))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else { Image(systemName: icon).font(.system(size: 10)).frame(width: 15, height: 15) }
+    }
+}
+
 struct KeyText: View {
     let key: String
     var body: some View {
@@ -268,48 +295,28 @@ struct KeyText: View {
     }
 }
 
-/// What you can do with a chat or ticket that its facts don't already open.
-struct ActionButtons: View {
-    let model: AppModel
-    let thread: Thread
-    let prominent: Bool
-    /// Keeps each button in its column when there are no changes to open.
-    var inList = false
+struct IconButton: View {
+    let icon: String, key: String, help: String, lit: Bool
+    let action: () -> Void
+    @State private var over = false
 
     var body: some View {
-        HStack(spacing: 2) {
-            if !inList { IconButton(icon: "terminal", key: "⌘S", help: "Terminal", prominent: prominent, danger: false) { model.toggleShell() } }
-            ForEach(model.actions(for: thread).filter(\.hasButton)) { a in
-                IconButton(icon: a == .label && thread.label != nil ? "bookmark.fill" : a.icon, key: "⌘\(a.key)", help: a.title,
-                           prominent: prominent, danger: a == .delete) { model.act(a, on: thread) }
-                if inList, a == .ticket, thread.places.isEmpty { SwiftUI.Color.clear.frame(width: 34, height: 1) }
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.system(size: 13))
+                    .foregroundStyle(lit ? SwiftUI.Color(nsColor: Theme.accent) : over ? Theme.ink : SwiftUI.Color.white.opacity(0.6))
+                    .frame(height: 16)
+                KeyText(key: key)
             }
+            .frame(width: 34, height: 38)
+                .background(RoundedRectangle(cornerRadius: 6).fill(over ? Theme.selected : .clear))
+                .contentShape(Rectangle())
         }
-    }
-
-    private struct IconButton: View {
-        let icon: String, key: String, help: String, prominent: Bool, danger: Bool
-        let action: () -> Void
-        @State private var over = false
-
-        var body: some View {
-            Button(action: action) {
-                VStack(spacing: 3) {
-                    Image(systemName: icon)
-                        .font(.system(size: 13))
-                        .foregroundStyle(over ? (danger ? SwiftUI.Color.red : Theme.ink) : SwiftUI.Color.white.opacity(prominent ? 0.75 : 0.32))
-                        .frame(height: 16)
-                    KeyText(key: key).opacity(prominent ? 1 : 0.45)
-                }
-                .frame(width: 34, height: 38)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(over ? Theme.selected : .clear))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { over = $0 }
-            .help(help)
-            .accessibilityLabel(help)
-        }
+        .buttonStyle(.plain)
+        .onHover { over = $0 }
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 
@@ -416,6 +423,9 @@ struct SearchField: View {
         .padding(.horizontal, 20)
         .frame(height: 60)
         .onAppear { focused = true }
+        // Set while the panel isn't up yet, it can get lost
+        .task { try? await Task.sleep(for: .milliseconds(50)); if !focused { focused = true } }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { if $0.object is Panel { focused = true } }
     }
 }
 
@@ -643,204 +653,6 @@ struct SetupView: View {
     }
 }
 
-struct ListView: View {
-    @Bindable var model: AppModel
-
-    var body: some View {
-        let rows = model.rows
-        VStack(spacing: 0) {
-            SearchField(icon: "magnifyingglass", prompt: model.sent == nil ? "Search chats and tickets, start a new one, or paste a pull request" : "Say what to do with it, or pick where it goes", text: $model.query)
-            Rectangle().fill(Theme.rule).frame(height: 1)
-            if let s = model.sent { SentView(sent: s) { model.dropSent() } }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
-                            switch r {
-                            case .offer(let o): row(i, icon: o.icon, title: o.title, thread: nil)
-                            case .said(let t, let line):
-                                if i == 0 || rows[i - 1].heading != r.heading { heading(r.heading) }
-                                row(i, icon: "text.bubble", title: t.title, thread: nil, note: line)
-                            case .found(let f):
-                                if i == 0 || rows[i - 1].heading != r.heading { heading(r.heading) }
-                                row(i, icon: "doc.text", title: f.title, thread: nil, folder: f.folder, note: f.line)
-                            case .thread: EmptyView()
-                            }
-                            if let t = r.thread {
-                            if model.newChatTitle == nil, i == 0 || rows[i - 1].thread.map(Search.heading) != Search.heading(t) {
-                                HStack {
-                                    Text(Search.heading(t)).font(.system(size: 11, weight: .semibold))
-                                    Spacer()
-                                    if Search.group(t) == .done {
-                                        Button { model.askToCleanUp() } label: {
-                                            HStack(spacing: 5) { Text("Clean up").font(.system(size: 11)); KeyText(key: "⇧⌘⌫") }.contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .help("Delete everything that's done")
-                                    }
-                                }
-                                    .foregroundStyle(Theme.quiet)
-                                    .padding(.horizontal, 12)
-                                    .padding(.top, i == 0 ? 2 : 10)
-                                    .padding(.bottom, 2)
-                            }
-                            row(i, icon: t.kind == .chat ? "bubble.left" : t.kind == .ticket ? "tag" : "eye", title: t.title, thread: t)
-                            }
-                        }
-                        ForEach(model.troubles.sorted { $0.key < $1.key }, id: \.key) { _, why in
-                            Text(why).font(.system(size: 11.5)).foregroundStyle(Theme.quiet).padding(.horizontal, 12).padding(.top, 10)
-                        }
-                        if rows.isEmpty, model.loaded {
-                            Text("No chats yet. Type a message to start one.").foregroundStyle(Theme.quiet).padding(12)
-                        }
-                    }
-                    .padding(8)
-                }
-                .onChange(of: model.highlighted) {
-                    let ids = model.rows.map(\.id)
-                    if ids.indices.contains(model.highlighted) { proxy.scrollTo(ids[model.highlighted]) }
-                }
-            }
-            Rectangle().fill(Theme.rule).frame(height: 1)
-            HStack(spacing: 16) {
-                if model.rows.indices.contains(model.highlighted), case .found(let f) = model.rows[model.highlighted] {
-                    if f.url != nil { Hint(key: "⏎", what: "Open"); Hint(key: "⇥", what: "Attach") } else { Hint(key: "⏎", what: "Attach") }
-                } else { Hint(key: "⏎", what: "Open") }
-                Hint(key: "↑↓", what: "Move"); Hint(key: "esc", what: !model.query.isEmpty ? "Clear" : model.sent != nil ? "Remove" : "Hide")
-                Spacer()
-                Hint(key: model.newChatTitle == nil ? "⌘N" : "⌘⏎", what: "New chat"); Hint(key: "⇧⌘N", what: "New ticket"); Hint(key: "⌘P", what: model.pinned ? "Unpin" : "Pin")
-                Hint(key: "⌘,", what: "Settings")
-            }
-            .font(.system(size: 12))
-            .padding(.horizontal, 20)
-            .frame(height: 34)
-        }
-    }
-
-    private func heading(_ s: String) -> some View {
-        Text(s).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.quiet).padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 2)
-    }
-
-    private func row(_ i: Int, icon: String, title: String, thread: Thread?, folder: String = "", note: String? = nil) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 13)).foregroundStyle(Theme.quiet).frame(width: 18)
-            VStack(alignment: .leading, spacing: 4) {
-                let keys = i == model.highlighted
-                HStack(alignment: .letters, spacing: 14) {
-                    Text(title).font(.system(size: 14)).lineLimit(1).letters(14).layoutPriority(folder.isEmpty ? 0 : 1)
-                    if !folder.isEmpty { Text(folder).font(.system(size: 12)).foregroundStyle(Theme.quiet).lineLimit(1).truncationMode(.head).letters(12) }
-                    if let thread {
-                        FactsView(model: model, thread: thread, keys: keys, part: .tags)
-                        if thread.hasRepoLines { FactsView(model: model, thread: thread, keys: keys) }
-                    }
-                }
-                if let note, !note.isEmpty { Text(note).font(.system(size: 12)).foregroundStyle(Theme.quiet).lineLimit(1) }
-                if let thread {
-                    if thread.hasRepoLines { FactsView(model: model, thread: thread, keys: keys, part: .repos).padding(.top, 2) }
-                    else { FactsView(model: model, thread: thread, keys: keys) }
-                }
-            }
-            Spacer(minLength: 8)
-            if let thread { StatusView(thread: thread) }
-            if let thread {
-                // Lined up on the right, whether or not there's a repo with changes to open
-                ActionButtons(model: model, thread: thread, prominent: i == model.highlighted, inList: true)
-                    .frame(width: 214, alignment: .trailing)
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(height: thread.map { $0.hasRepoLines ? 38 + $0.repoLinesHeight : 54 } ?? (note?.isEmpty == false ? 54 : 40))
-        .background(RoundedRectangle(cornerRadius: 8).fill(i == model.highlighted ? Theme.selected : .clear))
-        .contentShape(Rectangle())
-        .onTapGesture { model.openRow(i) }
-        .contextMenu {
-            if let t = thread {
-                Button("Open") { model.open(t.id) }
-                Divider()
-                ForEach(model.actions(for: t)) { a in Button(a.title, role: a == .delete ? .destructive : nil) { model.act(a, on: t) } }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(i == model.highlighted ? [.isButton, .isSelected] : .isButton)
-    }
-}
-
-struct ConversationView: View {
-    static let headerHeight: CGFloat = 50
-    let model: AppModel
-    let session: Session
-    let pin: () -> Void
-
-    var body: some View {
-        let t = model.thread(session.id)
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Button { model.toggleSearch() } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "chevron.left").font(.system(size: 12, weight: .semibold))
-                        Text("⌘K").font(.system(size: 12, weight: .medium))
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(height: 26)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(SwiftUI.Color.white.opacity(0.08)))
-                    .contentShape(Rectangle())
-                }
-                .fixedSize()
-                .help("Back to the list. Claude keeps running.")
-                .accessibilityLabel("Back to the list")
-                .padding(.trailing, 4)
-                Circle().fill((session.running ? t?.state ?? .idle : .stopped).color).frame(width: 8, height: 8)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .letters, spacing: 14) {
-                        Text(t?.title ?? "New chat").font(.system(size: 13, weight: .semibold)).lineLimit(1).letters(13)
-                        if let t {
-                            FactsView(model: model, thread: t, keys: true, part: .tags)
-                            if t.hasRepoLines { FactsView(model: model, thread: t, keys: true) }
-                        }
-                    }
-                    if let t, !t.hasRepoLines { FactsView(model: model, thread: t, keys: true) }
-                }
-                Spacer()
-                if let t { ActionButtons(model: model, thread: t, prominent: true) }
-                NextButton(model: model)
-                Button(action: pin) {
-                    Image(systemName: model.pinned ? "pin.fill" : "pin")
-                        .foregroundStyle(model.pinned ? SwiftUI.Color(nsColor: Theme.accent) : Theme.quiet)
-                }
-                .help(model.pinned ? "Unpin (⌘P)" : "Keep on top (⌘P)")
-                .accessibilityLabel(model.pinned ? "Unpin" : "Pin")
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 16)
-            .frame(height: Self.headerHeight - 1)
-            if let t, t.hasRepoLines {
-                FactsView(model: model, thread: t, keys: true, part: .repos)
-                    .buttonStyle(.plain)
-                    .padding(.leading, 98).padding(.trailing, 16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: t.repoLinesHeight, alignment: .top)
-            }
-            Rectangle().fill(Theme.rule).frame(height: 1)
-            if let s = model.held[session.id] {
-                SentView(sent: s, note: t?.state == .needsInput ? "It goes in the prompt once you've answered." : "It goes in the prompt when Claude is ready.") { model.dropHeld(session.id) }
-            }
-            TerminalHost(terminal: session.terminal).frame(minHeight: 120)
-            if !session.running {
-                HStack {
-                    Text("Claude stopped\(session.exitCode.map { " (code \($0))" } ?? "").")
-                    Text("⏎ starts it again, ⌘K goes back.").foregroundStyle(Theme.quiet)
-                    Spacer()
-                }
-                .font(.system(size: 12))
-                .padding(.horizontal, 16)
-                .frame(height: 34)
-            }
-            if let shell = model.shell, let t { ShellPane(model: model, thread: t, shell: shell).layoutPriority(1) }
-        }
-    }
-}
-
 /// A shell under the conversation. Its bar drags to make it higher or lower.
 struct ShellPane: View {
     let model: AppModel
@@ -893,13 +705,15 @@ struct ShellPane: View {
 
 /// Shows a session's terminal, which outlives this view: Claude keeps running while you search.
 struct TerminalHost: NSViewRepresentable {
-    static let inset: CGFloat = 10
+    static let inset: CGFloat = 10, leading: CGFloat = 20
     let terminal: LocalProcessTerminalView
     /// Whether it gets the keyboard when it comes up.
     var takesKeys: () -> Bool = { true }
+    var resized: (NSSize) -> Void = { _ in }
 
     final class Container: NSView {
         var takesKeys: () -> Bool = { true }
+        var resized: (NSSize) -> Void = { _ in }
         var terminal: LocalProcessTerminalView? {
             didSet {
                 guard terminal !== oldValue else { return }
@@ -914,8 +728,9 @@ struct TerminalHost: NSViewRepresentable {
             // Never squeezed to nothing on the way: every size reaches Claude, which redraws for it
             guard bounds.width > 100, bounds.height > 60 else { return }
             let i = TerminalHost.inset
-            let f = NSRect(x: i, y: i, width: bounds.width - 2 * i, height: bounds.height - i)
+            let f = NSRect(x: TerminalHost.leading, y: i, width: bounds.width - TerminalHost.leading - i, height: bounds.height - i)
             if terminal?.frame != f { terminal?.frame = f }
+            resized(f.size)
         }
         override func viewDidMoveToWindow() { focus() }
         private func focus() {
@@ -927,23 +742,23 @@ struct TerminalHost: NSViewRepresentable {
     }
 
     func makeNSView(context _: Context) -> Container { Container() }
-    func updateNSView(_ v: Container, context _: Context) { v.takesKeys = takesKeys; v.terminal = terminal }
+    func updateNSView(_ v: Container, context _: Context) { v.takesKeys = takesKeys; v.resized = resized; v.terminal = terminal }
 }
 
 struct ElsewhereView: View {
     let model: AppModel
     let thread: Thread
     let app: URL?
+    var back = true
 
     var body: some View {
         let name = app?.deletingPathExtension().lastPathComponent
         VStack(spacing: 14) {
-            Text(thread.title).font(.system(size: 17, weight: .semibold)).multilineTextAlignment(.center)
             Text("Its Claude is already running in \(name ?? "another app"). Exit it there to open it here.")
                 .foregroundStyle(Theme.quiet)
                 .multilineTextAlignment(.center)
             HStack(spacing: 10) {
-                Button("Back") { model.show(.list) }
+                if back { Button("Back") { model.show(.list) } }
                 if let name { Button("Show in \(name)") { model.showElsewhere(thread, app: app) }.buttonStyle(.borderedProminent) }
             }
             .padding(.top, 6)

@@ -15,7 +15,7 @@ public enum Search {
     }
 
     public static func heading(_ t: Thread) -> String {
-        switch group(t) { case .waiting: "Waiting on you"; case .ready: "Ready for you"; case .working: "Working"; case .recent: "Recent"; case .labelled: t.label ?? ""; case .done: "Done" }
+        switch group(t) { case .waiting, .ready: "Needs you"; case .working: "Working"; case .recent: "Recent"; case .labelled: t.label ?? ""; case .done: "Done" }
     }
 
     /// With no query: Claudes waiting on you, then ones that are done, then working, then the rest, then labelled ones by label,

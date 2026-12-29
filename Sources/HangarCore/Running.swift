@@ -10,9 +10,11 @@ public enum Running {
     public static func claudes() -> [String: pid_t] {
         var out: [String: pid_t] = [:]
         for pid in allPids() {
-            guard let (args, env) = argsAndEnvironment(of: pid), let name = env[marker], !name.isEmpty,
-                  // What Claude starts (shells, MCP servers) inherits the name
-                  args.first.map({ ($0 as NSString).lastPathComponent }) == "claude" else { continue }
+            guard let (args, env) = argsAndEnvironment(of: pid) else { continue }
+            // What Claude starts (shells, MCP servers) inherits the name
+            let isClaude = args.first.map { ($0 as NSString).lastPathComponent } == "claude"
+            // What your .zshrc leaves running has the shell's arguments, but only the shell leads its session
+            guard let name = isClaude ? env[marker] : getsid(pid) == pid ? Launch.starting(args) : nil, !name.isEmpty else { continue }
             // A Claude started by this one's shell inherits it too: the first is the oldest
             out[name] = min(out[name] ?? pid, pid)
         }
