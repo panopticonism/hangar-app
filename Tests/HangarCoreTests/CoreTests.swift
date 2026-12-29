@@ -707,6 +707,15 @@ private func pull(_ n: Int, _ branch: String, on base: String = "main", _ state:
     #expect(try stack("develop") == [])
 }
 
+@Test func keepingThePromptInViewIsAChoice() throws {
+    let p = try tempHome(), t = thread("x")
+    let on = try Launch(t, paths: p, program: "/x", pinsPrompt: true), off = try Launch(t, paths: p, program: "/x")
+    #expect(on.environment.contains("CLAUDE_CODE_NO_FLICKER=1"))
+    #expect(on.args.last?.contains("wheelScrollAccelerationEnabled") == true)
+    #expect(!off.environment.contains { $0.hasPrefix("CLAUDE") })
+    #expect(off.args.last?.contains("wheelScrollAccelerationEnabled") == false)
+}
+
 @Test func aClickInThePromptIsSomePressesAway() throws {
     func screen(_ rows: [String], dim: Bool = false) -> [[Prompt.Cell]] {
         rows.map { row in

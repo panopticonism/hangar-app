@@ -223,6 +223,10 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let also = NSMenuItem(title: on.isEmpty ? "Include in Search" : "Include in Search: \(on.joined(separator: ", "))", action: nil, keyEquivalent: "")
         also.submenu = search
         menu.addItem(also)
+        let pins = item("Keep Claude's Prompt in View", #selector(togglePinsPrompt))
+        pins.state = model.pinsPrompt ? .on : .off
+        pins.toolTip = "For conversations you open from now on"
+        menu.addItem(pins)
         let login = item("Open at Login", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
@@ -256,6 +260,7 @@ final class HangarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func chooseStart() { model.chooseStart() }
     @objc private func openPanel() { panel.show() }
     @objc private func pickShortcut(_ sender: NSMenuItem) { HotKey.selected = sender.tag; HotKey.register() }
+    @objc private func togglePinsPrompt() { model.pinsPrompt.toggle() }
     @objc private func toggleSend() { HotKey.sends.toggle(); HotKey.register() }
     @objc private func pickEditor(_ sender: NSMenuItem) { UserDefaults.standard.set(sender.representedObject as? String, forKey: "editor") }
     @objc private func pickSource(_ sender: NSMenuItem) { if let name = sender.representedObject as? String { model.toggleSource(name) } }

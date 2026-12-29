@@ -21,6 +21,11 @@ final class ClaudeTerminal: LocalProcessTerminalView {
         moveCursor(to: convert(p, from: nil))
     }
 
+    /// In full screen Claude does the selecting, and copies by itself. ⌘C would replace that with nothing.
+    override func copy(_ sender: Any) {
+        if getSelection()?.isEmpty == false { super.copy(sender) }
+    }
+
     private func moveCursor(to point: NSPoint) {
         let cell = caretFrame.size
         guard cell.width > 0, cell.height > 0, let start = look() else { return }

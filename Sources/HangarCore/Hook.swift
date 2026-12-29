@@ -7,11 +7,13 @@ public enum Hook {
                          "Notification": "needs-input", "Stop": "done", "SessionStart": "idle", "SessionEnd": "ended"]
 
     /// For `claude --settings`. `reads` is a folder it can read from without asking.
-    static func settings(program: String, reads: String? = nil) -> String? {
+    static func settings(program: String, reads: String? = nil, pinsPrompt: Bool = false) -> String? {
         let hooks = events.mapValues { state in
             [["hooks": [["type": "command", "command": "\(Launch.quote(program)) hook \(state) >/dev/null 2>&1 || true", "timeout": 5, "async": true] as [String: Any]]]]
         }
         var all: [String: Any] = ["hooks": hooks]
+        // Claude speeds up quick scrolling, on top of the Mac doing so
+        if pinsPrompt { all["wheelScrollAccelerationEnabled"] = false }
         if let reads { all["permissions"] = ["allow": ["Read(/\(reads)/**)"]] }
         return (try? JSONSerialization.data(withJSONObject: all, options: .withoutEscapingSlashes)).map { String(decoding: $0, as: UTF8.self) }
     }

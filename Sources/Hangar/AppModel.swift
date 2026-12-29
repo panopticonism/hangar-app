@@ -67,8 +67,8 @@ final class Session: NSObject, @preconcurrency LocalProcessTerminalViewDelegate 
             ? ClaudeTerminal(frame: NSRect(origin: .zero, size: size), options: TerminalOptions(scrollback: 10_000))
             : LocalProcessTerminalView(frame: NSRect(origin: .zero, size: size), options: TerminalOptions(scrollback: 10_000))
         super.init()
-        // In step with the fingers, a long conversation takes forever
-        terminal.scrollSensitivity = 2
+        // In step with the fingers, a long conversation takes forever. With its prompt in view, Claude does the doubling
+        terminal.scrollSensitivity = launch.pinsPrompt ? 1 : 2
         terminal.setProcessOutputHandler { [weak self] in Task { @MainActor in self?.wrote() } }
         terminal.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
         terminal.nativeBackgroundColor = Theme.background
@@ -212,6 +212,8 @@ final class AppModel {
     @ObservationIgnored var pretend: ((String) -> Void)?
     #endif
     /// Whether a conversation has the whole panel, without the list next to it.
+    /// Only for Claudes started from then on.
+    @ObservationIgnored var pinsPrompt = UserDefaults.standard.object(forKey: "pinsPrompt") as? Bool ?? true { didSet { UserDefaults.standard.set(pinsPrompt, forKey: "pinsPrompt") } }
     var expanded = UserDefaults.standard.bool(forKey: "expanded") { didSet { UserDefaults.standard.set(expanded, forKey: "expanded") } }
     /// Whether the list has what's done too, instead of how many.
     var showsDone = false
@@ -1180,7 +1182,7 @@ final class AppModel {
     private func start(_ t: Thread, message: String? = nil, showing: Bool = true) {
         guard sessions[t.id]?.running != true else { if showing { show(.conversation(t.id)) }; return }
         do {
-            let launch = try Launch(t, paths: store.paths, firstMessage: message, program: Bundle.main.executablePath)
+            let launch = try Launch(t, paths: store.paths, firstMessage: message, program: Bundle.main.executablePath, pinsPrompt: pinsPrompt)
             let s = Session(id: t.id, launch: launch, claude: true, size: lastSize ?? terminalSize(), fontSize: fontSize)
             s.onExit = { [weak self, weak s] in
                 guard let self, let s, self.sessions[s.id] === s else { return }

@@ -6,10 +6,11 @@ public struct Launch: Sendable {
     public var args: [String]
     public var environment: [String]
     public var folder: String
+    public private(set) var pinsPrompt = false
 
     /// Without a session it starts a new conversation, with `firstMessage` if there is one. `program` is
-    /// Hangar itself, for its hooks.
-    public init(_ t: Thread, paths: Paths, firstMessage: String? = nil, program: String? = nil,
+    /// Hangar itself, for its hooks. `pinsPrompt` keeps Claude's prompt in view while the conversation scrolls.
+    public init(_ t: Thread, paths: Paths, firstMessage: String? = nil, program: String? = nil, pinsPrompt: Bool = false,
                 inherited: [String: String] = ProcessInfo.processInfo.environment) throws {
         try FileManager.default.createDirectory(at: paths.prompts, withIntermediateDirectories: true)
         let safe = t.id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
@@ -29,9 +30,16 @@ public struct Launch: Sendable {
         exec claude "${a[@]}"
         """#
         args = ["-l", "-i", "-c", script, Self.shellName + t.id, t.folder, file.path, t.session ?? "", t.session == nil ? firstMessage ?? "" : "",
-                program.flatMap { Hook.settings(program: $0, reads: paths.sent.path) } ?? ""]
+                program.flatMap { Hook.settings(program: $0, reads: paths.sent.path, pinsPrompt: pinsPrompt) } ?? ""]
         folder = t.folder
-        environment = Self.environment(from: inherited, name: t.id).map { "\($0.key)=\($0.value)" }
+        var env = Self.environment(from: inherited, name: t.id)
+        self.pinsPrompt = pinsPrompt
+        if pinsPrompt {
+            // Claude's own full-screen mode, which scrolls by itself: as far as Hangar otherwise does
+            env["CLAUDE_CODE_NO_FLICKER"] = "1"
+            env["CLAUDE_CODE_SCROLL_SPEED"] = "2"
+        }
+        environment = env.map { "\($0.key)=\($0.value)" }
     }
 
     private static let shellName = "hangar "

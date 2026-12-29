@@ -54,6 +54,23 @@ enum SelfTest {
                     for k in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                         if let e = NSEvent.mouseEvent(with: k, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.postEvent(e, atStart: false) }
                     }
+                case "drag", "wheel":
+                    guard let t = panel.firstResponder as? ClaudeTerminal else { print("no Claude"); break }
+                    let at = arg.split(separator: ",").compactMap { Double($0) }, c = t.caretFrame.size
+                    func spot(_ x: Double, _ y: Double) -> NSPoint { t.convert(NSPoint(x: (x + 0.5) * c.width, y: t.bounds.height - (y + 0.5) * c.height), to: nil) }
+                    if parts[0] == "wheel" {
+                        for _ in 0..<Int(at[0]) {
+                            if let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(at[1]), wheel2: 0, wheel3: 0).flatMap(NSEvent.init(cgEvent:)) { t.scrollWheel(with: e) }
+                            try? await Task.sleep(for: .milliseconds(16))
+                        }
+                    } else {
+                        for (k, p) in [(NSEvent.EventType.leftMouseDown, spot(at[0], at[1])), (.leftMouseDragged, spot((at[0] + at[2]) / 2, at[1])), (.leftMouseDragged, spot(at[2], at[1])), (.leftMouseUp, spot(at[2], at[1]))] {
+                            if let e = NSEvent.mouseEvent(with: k, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.postEvent(e, atStart: false) }
+                            try? await Task.sleep(for: .milliseconds(40))
+                        }
+                    }
+                case "copies": print("clipboard changes:", NSPasteboard.general.changeCount)
+                case "top": print(arg, (panel.firstResponder as? ClaudeTerminal)?.visibleRowsText(3..<4).first ?? "-")
                 case "caret": print(arg, (panel.firstResponder as? ClaudeTerminal)?.look().map { "caret \($0.cursor.col),\($0.cursor.row)" } ?? "no prompt")
                 case "delete": press(panel, code: 51, chars: "\u{7f}", mods: .command)
                 case "menu":
