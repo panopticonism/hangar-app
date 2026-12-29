@@ -663,7 +663,7 @@ struct ListView: View {
                                 row(i, icon: "text.bubble", title: t.title, thread: nil, note: line)
                             case .found(let f):
                                 if i == 0 || rows[i - 1].heading != r.heading { heading(r.heading) }
-                                row(i, icon: "doc.text", title: f.title, thread: nil, note: f.line)
+                                row(i, icon: "doc.text", title: f.title, thread: nil, folder: f.folder, note: f.line)
                             case .thread: EmptyView()
                             }
                             if let t = r.thread {
@@ -721,13 +721,14 @@ struct ListView: View {
         Text(s).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.quiet).padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 2)
     }
 
-    private func row(_ i: Int, icon: String, title: String, thread: Thread?, note: String? = nil) -> some View {
+    private func row(_ i: Int, icon: String, title: String, thread: Thread?, folder: String = "", note: String? = nil) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon).font(.system(size: 13)).foregroundStyle(Theme.quiet).frame(width: 18)
             VStack(alignment: .leading, spacing: 4) {
                 let keys = i == model.highlighted
                 HStack(alignment: .letters, spacing: 14) {
-                    Text(title).font(.system(size: 14)).lineLimit(1).letters(14)
+                    Text(title).font(.system(size: 14)).lineLimit(1).letters(14).layoutPriority(folder.isEmpty ? 0 : 1)
+                    if !folder.isEmpty { Text(folder).font(.system(size: 12)).foregroundStyle(Theme.quiet).lineLimit(1).truncationMode(.head).letters(12) }
                     if let thread {
                         FactsView(model: model, thread: thread, keys: keys, part: .tags)
                         if thread.hasRepoLines { FactsView(model: model, thread: thread, keys: keys) }

@@ -548,6 +548,8 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     let links = Source.found([["type": "text", "text": "2 pages"], ["type": "resource_link", "uri": "https://n/a", "name": "a", "title": "Plan", "description": "line"],
                               ["type": "resource_link", "uri": "file:///bin/ls", "name": "b"]], source: "n")
     #expect(links.map(\.title) == ["Plan", "b"] && links[0].url != nil && links[1].url == nil)
+    let folders = ["Shop/2026/Plan.md", "Plan.md", "https://n/a/b"].map { ["type": "resource_link", "uri": "https://n/\($0)", "name": $0, "title": "Plan"] }
+    #expect(Source.found(folders, source: "n").map(\.folder) == ["Shop/2026", "", ""])
 }
 
 @Test(.timeLimit(.minutes(1))) func searchesAServer() async throws {

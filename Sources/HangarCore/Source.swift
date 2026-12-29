@@ -39,6 +39,8 @@ public struct Found: Sendable, Equatable, Identifiable {
     public var id: String
     public var source: String
     public var title: String
+    /// The folder it's in, when its name is a path.
+    public var folder = ""
     public var line: String
     /// Where it opens, if the server says so.
     public var url: URL?
@@ -99,7 +101,9 @@ public actor Source {
             let about = c["description"] as? String ?? ""
             // A file could be a program, and opening it would run it
             let url = URL(string: uri).flatMap { ["file", nil].contains($0.scheme?.lowercased()) ? nil : $0 }
-            return Found(id: "\(source):\(uri)", source: source, title: line(title), line: line(about.split(separator: "\n").first.map(String.init) ?? ""), url: url,
+            let name = c["name"] as? String ?? ""
+            let folder = c["title"] is String && !name.contains("://") ? name.split(separator: "/").dropLast().joined(separator: "/") : ""
+            return Found(id: "\(source):\(uri)", source: source, title: line(title), folder: line(folder), line: line(about.split(separator: "\n").first.map(String.init) ?? ""), url: url,
                          text: [title, uri, about].filter { !$0.isEmpty }.joined(separator: "\n"))
         }
         if !links.isEmpty { return links }
