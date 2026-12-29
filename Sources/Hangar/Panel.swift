@@ -23,6 +23,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     var returnTo: NSRunningApplication?
     private var placing = false
     private var hiddenAt = Date.distantPast
+    /// Whether the keyboard was last in the panel, and not in another window next to it.
+    private var inUse = false
     private var monitor: Any?
     private var clicks: Any?
     static let size = NSSize(width: 1040, height: 680), minSize = NSSize(width: 860, height: 480)
@@ -61,6 +63,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             guard let self, e.window === self.panel else { return e }
             return self.handle(e) ? nil : e
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.spaceChanged() }
         }
         // Typing goes to Claude after a click in its terminal, so you're in that conversation then
         clicks = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
@@ -107,6 +112,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// from the panel, which would stay on top of it. A pinned panel goes behind the other windows until it's used again.
     private func stepAside() {
         returnTo = nil
+        inUse = false
         hide()
         if model.pinned { model.visible = true; applyLevel(behind: true); panel.orderBack(nil) }
     }
@@ -153,8 +159,26 @@ final class PanelController: NSObject, NSWindowDelegate {
         UserDefaults.standard.set(panel.frame.height, forKey: "panelHeight")
     }
 
-    func windowDidBecomeKey(_: Notification) { applyLevel(behind: false); model.refresh() }
-    func windowDidResignKey(_: Notification) { if !model.pinned { hide() } }
+    func windowDidBecomeKey(_: Notification) { inUse = true; applyLevel(behind: false); model.refresh() }
+    func windowDidResignKey(_: Notification) {
+        guard model.pinned else { hide(); return }
+        Task {
+            // Going to another space takes the keyboard too, and then it's still the one in use here
+            try? await Task.sleep(for: .seconds(1))
+            if panel.isOnActiveSpace, !panel.isKeyWindow { inUse = false }
+        }
+    }
+
+    /// macOS gives the keyboard to the active app's window in a space you come back to, even with the panel on top of it.
+    private func spaceChanged() {
+        guard model.pinned, inUse, panel.isVisible, panel.isOnActiveSpace else { return }
+        panel.makeKey()
+        Task {
+            // The app may take it only now
+            try? await Task.sleep(for: .milliseconds(300))
+            if inUse, panel.isOnActiveSpace, !panel.isKeyWindow { panel.makeKey() }
+        }
+    }
 
     // MARK: Keys
 
