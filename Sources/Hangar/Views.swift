@@ -372,7 +372,7 @@ struct ConfirmView: View {
     private var title: String {
         switch confirming {
         case .one(let r): r.blocked == nil ? "Delete “\(r.thread.title)”?" : "“\(r.thread.title)” can't be deleted yet"
-        case .all(let c): c.removals.isEmpty ? "Nothing can be cleaned up yet" : c.removals.count == 1 ? "Clean up 1 that's done?" : "Clean up \(c.removals.count) that are done?"
+        case .all(let c): c.removals.isEmpty ? "Nothing can be cleaned up yet" : c.removals.count == 1 ? "Delete “\(c.removals[0].thread.title)”?" : "Delete the \(c.removals.count) that are done?"
         }
     }
 
@@ -380,31 +380,44 @@ struct ConfirmView: View {
         switch confirming { case .one(let r): message(r); case .all(let c): message(c) }
     }
 
+    /// Kept on one line.
+    private static let resume = "claude\u{A0}-\u{2060}-\u{2060}resume"
+
+    private func list(_ all: [String], limit: Int = 8) -> String {
+        all.prefix(limit).map { "• \($0)" }.joined(separator: "\n") + (all.count > limit ? "\nand \(all.count - limit) more" : "")
+    }
+
     private func message(_ c: Cleanup) -> String {
-        func list(_ all: [String]) -> String { all.prefix(8).map { "• \($0)" }.joined(separator: "\n") + (all.count > 8 ? "\nand \(all.count - 8) more" : "") }
+        let one = c.removals.count == 1
         var parts: [String] = []
+        if !one, !c.removals.isEmpty { parts.append(list(c.removals.map(\.thread.title))) }
         if !c.removals.isEmpty {
-            parts.append(list(c.removals.map(\.thread.title)))
-            parts.append("This deletes their worktrees and local branches, and files git ignores, like .env. Conversations stay in Claude Code's history.")
+            parts.append("Removes \(one ? "its" : "their") worktrees and branches from your Mac.")
+            parts.append("You can still find the \(one ? "conversation" : "conversations") with \(Self.resume).")
         }
-        if !c.kept.isEmpty { parts.append((c.removals.isEmpty ? "" : "Kept:\n") + list(c.kept.map { "\($0.title): \($0.why)" })) }
+        if !c.kept.isEmpty { parts.append((c.removals.isEmpty ? "" : "Not deleted:\n") + list(c.kept.map { "\($0.title): \($0.why)" })) }
         return parts.joined(separator: "\n\n")
     }
 
     private func message(_ removal: Removal) -> String {
         let t = removal.thread
-        if let why = removal.blocked { return why + " Commit and push, or discard it, first." }
-        if let r = t.review {
-            let lost = removal.losing
-            let list = lost.prefix(6).map { "• \($0)" }.joined(separator: "\n") + (lost.count > 6 ? "\nand \(lost.count - 6) more" : "")
-            return (model.busyShells.contains { $0.id == t.id } ? "The command in its terminal stops. " : "") + "This deletes its worktree and the local branch \(r.branch). The pull request itself isn't touched."
-                + (lost.isEmpty ? "" : "\n\nLost with the worktree:\n\(list)")
+        if let why = removal.blocked { return why.hasPrefix("Git can't") ? why : "\(why) Commit and push first, or discard what you don't need." }
+        var parts: [String] = []
+        let claude = model.sessions[t.id]?.running == true, command = model.busyShells.contains { $0.id == t.id }
+        if claude || command {
+            let who = claude && command ? "Claude and the command in its terminal" : claude ? "Claude" : "The command in its terminal"
+            parts.append(claude && t.state == .working ? "\(who) will stop. Claude is still working." : "\(who) will stop.")
         }
-        let running = (model.sessions[t.id]?.running == true ? "Its Claude stops. " : "") + (model.busyShells.contains { $0.id == t.id } ? "So does the command in its terminal. " : "")
-        let kept = "The conversation stays in Claude Code's history (claude --resume)."
-        guard !t.worktrees.isEmpty else { return "\(running)It goes from Hangar. \(kept)" }
-        let list = t.worktrees.map { "• \($0.repo): \($0.branch)" }.joined(separator: "\n")
-        return "\(running)This deletes these worktrees and their local branches:\n\(list)\n\nTheir commits are all pushed or on another branch. Files git ignores, like .env, go too. \(kept)"
+        if let r = t.review {
+            parts.append("Removes its worktree and the branch \(r.branch) from your Mac. The pull request isn't touched.")
+            if !removal.losing.isEmpty { parts.append("Deleted for good:\n" + list(removal.losing, limit: 6)) }
+        } else if !t.worktrees.isEmpty {
+            let one = t.worktrees.count == 1
+            parts.append("Removes \(one ? "this worktree and its branch" : "these worktrees and their branches") from your Mac:\n" + list(t.worktrees.map { "\($0.repo): \($0.branch)" }))
+            parts.append("Your commits are safe: they're pushed or on another branch.")
+        }
+        if t.session != nil { parts.append("You can still find the conversation with \(Self.resume) in \((t.folder as NSString).lastPathComponent).") }
+        return parts.isEmpty ? "It has no conversation yet." : parts.joined(separator: t.worktrees.isEmpty ? " " : "\n\n")
     }
 }
 

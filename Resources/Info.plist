@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.18.4</string>
+	<string>0.19.0</string>
 	<key>CFBundleVersion</key>
-	<string>36</string>
+	<string>37</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key>
@@ -31,6 +31,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSHighResolutionCapable</key>
+	<true/>
 	<key>NSServices</key>
 	<array>
 		<dict>
@@ -43,21 +45,19 @@
 			<string>sendToHangar</string>
 			<key>NSPortName</key>
 			<string>Hangar</string>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.item</string>
+			</array>
 			<key>NSSendTypes</key>
 			<array>
 				<string>public.utf8-plain-text</string>
 				<string>public.png</string>
 				<string>public.tiff</string>
 			</array>
-			<key>NSSendFileTypes</key>
-			<array>
-				<string>public.item</string>
-			</array>
 			<key>NSTimeout</key>
 			<string>5000</string>
 		</dict>
 	</array>
-	<key>NSHighResolutionCapable</key>
-	<true/>
 </dict>
 </plist>
