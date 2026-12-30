@@ -295,7 +295,7 @@ private struct RowView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(title).font(.system(size: 13.5)).lineLimit(1)
                     Spacer(minLength: 0)
-                    if let t = row.thread { AgeText(thread: t) } else if case .offer(.chat) = row { KeyText(key: "⌘⏎") } else if case .search = row { KeyText(key: "⌘F") }
+                    if let t = row.thread { AgeText(thread: t) } else if case .offer(.chat) = row { KeyText(key: "⌘⏎") } else if case .search = row { KeyText(key: "⌘F") } else if case .found(let f) = row, let d = f.date { Text(StatusView.short(Date().timeIntervalSince(d))).font(.system(size: 11.5)).foregroundStyle(Theme.quiet).fixedSize() }
                 }
                 if let d = detail { d.font(.system(size: 11.5)).foregroundStyle(Theme.quiet).lineLimit(1) }
             }

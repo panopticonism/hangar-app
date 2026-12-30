@@ -542,12 +542,12 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
 }
 
 @Test func readsWhatASourceFound() {
-    #expect(Source.found([["type": "text", "text": "No notes match “x”."]], source: "n").isEmpty)
+    for none in ["No notes match “x”.", "Nothing matches \"x\".", "0 results"] { #expect(Source.found([["type": "text", "text": none]], source: "n").isEmpty) }
     let plain = Source.found([["type": "text", "text": "### Standup\n\n- [00:10] Me: checkout"]], source: "n")
     #expect(plain.count == 1 && plain[0].title == "Standup" && plain[0].line == "[00:10] Me: checkout" && plain[0].url == nil)
-    let links = Source.found([["type": "text", "text": "2 pages"], ["type": "resource_link", "uri": "https://n/a", "name": "a", "title": "Plan", "description": "line"],
+    let links = Source.found([["type": "text", "text": "2 pages"], ["type": "resource_link", "uri": "https://n/a", "name": "a", "title": "Plan", "description": "line", "annotations": ["lastModified": "2026-12-14T09:00:00Z"]],
                               ["type": "resource_link", "uri": "file:///bin/ls", "name": "b"]], source: "n")
-    #expect(links.map(\.title) == ["Plan", "b"] && links[0].url != nil && links[1].url == nil)
+    #expect(links.map(\.title) == ["Plan", "b"] && links[0].url != nil && links[1].url == nil && links[0].date != nil && links[1].date == nil)
     let folders = ["Shop/2026/Plan.md", "Plan.md", "https://n/a/b"].map { ["type": "resource_link", "uri": "https://n/\($0)", "name": $0, "title": "Plan"] }
     #expect(Source.found(folders, source: "n").map(\.folder) == ["Shop/2026", "", ""])
 }

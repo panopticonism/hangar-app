@@ -44,7 +44,8 @@ public struct Found: Sendable, Equatable, Identifiable {
     public var line: String
     /// What the server calls it, and its address there.
     public var name = "", uri = ""
-    /// Where it opens, if the server says so.
+    /// When it's from, and where it opens, if the server says so.
+    public var date: Date?
     public var url: URL?
     /// What a Claude gets.
     public var text: String
@@ -132,16 +133,17 @@ public actor Source {
             let about = c["description"] as? String ?? ""
             // A file could be a program, and opening it would run it
             let url = URL(string: uri).flatMap { ["file", nil].contains($0.scheme?.lowercased()) ? nil : $0 }
+            let date = ((c["annotations"] as? [String: Any])?["lastModified"] as? String).flatMap { try? Date($0, strategy: .iso8601) }
             let name = c["name"] as? String ?? ""
             let folder = c["title"] is String && !name.contains("://") ? name.split(separator: "/").dropLast().joined(separator: "/") : ""
-            return Found(id: "\(source):\(uri)", source: source, title: line(title), folder: line(folder), line: line(about.split(separator: "\n").first.map(String.init) ?? ""), name: name, uri: uri, url: url,
+            return Found(id: "\(source):\(uri)", source: source, title: line(title), folder: line(folder), line: line(about.split(separator: "\n").first.map(String.init) ?? ""), name: name, uri: uri, date: date, url: url,
                          text: [title, uri, about].filter { !$0.isEmpty }.joined(separator: "\n"))
         }
         if !links.isEmpty { return links }
         let text = content.compactMap { $0["text"] as? String }.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
         let lines = text.split(separator: "\n").map { line(String($0)) }.filter { !$0.isEmpty }
-        // "No notes match …"
-        guard let first = lines.first, lines.count > 1 || !first.lowercased().hasPrefix("no ") else { return [] }
+        // "No notes match …", "Nothing matches …"
+        guard let first = lines.first, lines.count > 1 || !["no ", "nothing ", "0 "].contains(where: first.lowercased().hasPrefix) else { return [] }
         return [Found(id: "\(source):", source: source, title: first, line: lines.dropFirst().prefix(2).joined(separator: "  "), text: text)]
     }
 

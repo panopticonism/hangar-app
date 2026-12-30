@@ -220,7 +220,7 @@ struct FoundView: View {
         VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(found.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                Text(([AppModel.name(of: found.source)] + (found.folder.isEmpty ? [] : [found.folder])).joined(separator: " · ")).font(.system(size: 11.5)).foregroundStyle(Theme.quiet).lineLimit(1)
+                Text(([AppModel.name(of: found.source)] + (found.folder.isEmpty ? [] : [found.folder]) + (found.date.map { [$0.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year())] } ?? [])).joined(separator: " · ")).font(.system(size: 11.5)).foregroundStyle(Theme.quiet).lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 20).padding(.vertical, 13)
