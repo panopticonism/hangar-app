@@ -8,7 +8,6 @@ Run several Claude Code sessions at once, from any app. Hangar is a panel that o
 
 - **Chats:** start a Claude by typing what you want, and come back to it any time. It's the real Claude Code, in a terminal, next to your list. Stop on one and its Claude opens, and it keeps running until you quit Hangar.
 - **From any app:** copy an error, a message, a picture or a file and press ⇧⌘Space. Hangar opens with it, and you say what to do with it or pick the conversation it belongs in.
-- **Search:** typing narrows the list. ⌘F also looks in what was said in your conversations and, if you like, in your MCP servers that can search, such as notes or meetings. Pick them in Settings, under *Include in Search*.
 - **At a glance:** who's waiting on you, plus each one's branches, pull requests, CI, issue and uncommitted files, also over several repos and with pull requests stacked on each other.
 - **In the menu bar:** the icon lights up with a count, green when a Claude has finished and orange when one is asking you something.
 - **Names:** tickets are named after what they're about, with the ID in a tag, and you can rename anything.
@@ -18,6 +17,7 @@ Run several Claude Code sessions at once, from any app. Hangar is a panel that o
 - **Changes in your editor:** side by side in VS Code, VSCodium, Cursor and Windsurf, or as a diff file in others.
 - **Tickets:** type an ID or paste a Linear or GitHub issue, and either pick the repos, or let Claude find out which it needs. Each gets a branch and worktree. A chat can move to a new branch too, and keeps its conversation.
 - **Reviews:** paste a pull request link. Claude reviews it in a worktree of its own and tells you what it found.
+- **Search:** typing narrows the list. ⌘F also looks in what was said in your conversations and, if you like, in your MCP servers that can search, such as notes or meetings. Pick them in Settings, under *Include in Search*.
 
 ![Searching for "checkout": conversations, meetings and notes that mention it on the left, the matching part of a note on the right](docs/search.png)
 
