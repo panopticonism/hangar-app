@@ -31,6 +31,10 @@ enum SelfTest {
                 case "key": press(panel, code: UInt16(arg) ?? 0, chars: arg == "36" ? "\r" : arg == "53" ? "\u{1b}" : arg == "48" ? "\t" : arg == "126" ? "\u{F700}" : "\u{F701}")
                 case "shiftreturn": press(panel, code: 36, chars: "\r", mods: .shift)
                 case "cmd": press(panel, code: 0xFF, chars: arg, mods: .command)
+                case "scrolltext":
+                    func find(_ v: NSView) -> ReadingText.Scroll? { v as? ReadingText.Scroll ?? v.subviews.lazy.compactMap(find).first }
+                    if let s = panel.contentView.flatMap(find) { s.contentView.scroll(to: NSPoint(x: 0, y: Double(arg) ?? 0)); s.reflectScrolledClipView(s.contentView) }
+                case "cmddown": press(panel, code: 125, chars: "\u{F701}", mods: .command)
                 case "shiftcmd": press(panel, code: 0xFF, chars: arg, mods: [.command, .shift])
                 case "folder": model.askForFolder = { $0(URL(filePath: arg)) }
                 case "states": print("states:", model.threads.map { "\($0.title): \($0.state)" }, "start:", model.start ?? "-")

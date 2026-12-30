@@ -29,7 +29,8 @@ Rather work in your editor? [Hangar for VS Code](https://github.com/panopticonis
 | ⇧⌘Space | Paste what you copied into Hangar, from any app |
 | ⌘V | In the search: take a copied picture, file or several lines along |
 | ↑ ↓ ⏎, ⌘1–9 | Open a chat, ticket or review |
-| ⌘F | Search inside conversations and MCP servers for what you typed |
+| ⌘F | Search inside conversations and MCP servers for what you typed, then go to the next match in a result |
+| ⌘↓ | Show more of a result |
 | ⇥ | Attach a search result from an MCP server |
 | ⌘⏎ | Start a chat with what you typed |
 | ⌘N, ⇧⌘N | New empty chat, new ticket |

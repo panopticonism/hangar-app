@@ -253,7 +253,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             case "j": model.jump(); return true
             case "s": model.toggleShell(); return true
             case "n": model.newChat(); return true
-            case "f" where model.screen == .list: model.search(); return true
+            case "f" where model.screen == .list: if model.searchAnswers == nil { model.search() } else { model.nextMatch() }; return true
             case "p": togglePin(); return true
             case "e": if inConversation { model.expanded.toggle() }; return true
             case "w": hide(); return true
@@ -277,6 +277,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             case kVK_Escape: if model.searchAnswers != nil { model.leaveSearch() } else if !model.query.isEmpty { model.query = "" } else if model.sent != nil { model.dropSent() } else { hide() }; return true
             case kVK_Tab: model.attach(model.highlighted); return true
             case kVK_ANSI_V where mods == .command: return model.paste(from: .general)
+            case kVK_DownArrow where mods == .command && model.searchAnswers != nil: model.readMore(); return true
             case kVK_DownArrow: model.move(1); return true
             case kVK_UpArrow: model.move(-1); return true
             case kVK_Return, kVK_ANSI_KeypadEnter:

@@ -552,6 +552,32 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     #expect(Source.found(folders, source: "n").map(\.folder) == ["Shop/2026", "", ""])
 }
 
+@Test func findsTheToolThatOpensAResult() {
+    func tool(_ name: String, _ required: [String], readOnly: Bool = true, offset: Bool = false) -> [String: Any] {
+        let p = Dictionary(uniqueKeysWithValues: (required.map { ($0, "string") } + (offset ? [("offset", "integer")] : [])).map { ($0.0, ["type": $0.1]) })
+        return ["name": name, "annotations": ["readOnlyHint": readOnly], "inputSchema": ["properties": p, "required": required]]
+    }
+    let notes = [tool("read_file", ["path"]), tool("read_comments", ["path"]), tool("read_note", ["path"], offset: true)]
+    let found = Source.reader(notes, for: .init(name: "search_notes", argument: "q"))
+    #expect(found?.tool == .init(name: "read_note", argument: "path") && found?.inParts == true)
+    #expect(Source.reader([tool("fetch", ["id"])], for: .init(name: "search", argument: "q"))?.tool.name == "fetch")
+    #expect(Source.reader([tool("get_meeting", ["id"], readOnly: false)], for: .init(name: "search_meetings", argument: "q")) == nil)
+}
+
+@Test func showsTheSectionWithTheWords() {
+    var p = Page("[Lines 1-5 of 9. Read on with offset 6. Headings, with their lines: A (1).]\n\n# A\none\n\n```\nx")
+    #expect(p.next == 6 && p.lines.count == 5 && !p.find("café"))
+    p.add("[Lines 6-9 of 9.]\n\n# not\n```\n## B\nthe Cafe\n## C\nlast\n")
+    #expect(p.next == nil && p.find("café"))
+    #expect(p.excerpt == "## B\nthe Cafe" && p.hasMore && !p.startsInCode)
+    p.more()
+    #expect(p.shown == 0..<p.lines.count && !p.hasMore)
+    var empty = Page("")
+    #expect(!empty.find("x") && empty.excerpt.isEmpty)
+    #expect(Search.ranges(of: "one page", in: "One page, one PAGE. Page").map(\.location) == [0, 10])
+    #expect(Search.ranges(of: "page two", in: "Two or a page").map(\.location) == [0, 9])
+}
+
 @Test(.timeLimit(.minutes(1))) func searchesAServer() async throws {
     let p = try tempHome()
     defer { try? FileManager.default.removeItem(at: p.home) }
@@ -595,12 +621,16 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     let file = p.transcript(session: "s", folder: t.folder)
     let first = #"{"type":"user","message":{"content":"How do we round prices in the Café checkout?"}}"# + "\n"
         + #"{"type":"user","message":{"content":[{"type":"tool_result","content":"secret tool output"}]}}"# + "\n" + #"{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"secret"}]}}"# + "\n"
+        + #"{"type":"user","message":{"content":"<task-notification>secret</task-notification>"}}"# + "\n"
     try write(first, file)
     let talk = Talk()
     #expect(await talk.search("cafe prices", in: [t], paths: p).count == 1)
     #expect(await talk.search("secret", in: [t], paths: p).isEmpty)
     try write(first + #"{"type":"assistant","message":{"content":[{"type":"text","text":"Half up."}]}}"# + "\n" + #"{"type":"assist"#, file)
     #expect(await talk.search("half up", in: [t], paths: p).first?.line == "Half up.")
+    let near = await talk.passage("prices", in: t, paths: p, around: 1)
+    #expect(near?.messages.map(\.isYours) == [true, false] && near?.at == 0 && near?.hasMore == false)
+    #expect(await talk.passage("half", in: t, paths: p, around: 0)?.hasMore == true)
 }
 
 @Test func saysHowOldACopyIs() {

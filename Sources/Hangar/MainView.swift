@@ -49,7 +49,7 @@ struct MainView: View {
             HStack(spacing: 0) {
                 HStack(spacing: 14) {
                     if searching {
-                        Hint(key: "⏎", what: enter); Hint(key: "↑↓", what: "Move")
+                        if case .found? = model.shown {} else { Hint(key: "⏎", what: enter) }; Hint(key: "↑↓", what: "Move")
                         if model.searchAnswers != nil { Hint(key: "esc", what: "Back") } else if !model.query.isEmpty { Hint(key: "esc", what: "Clear") } else if model.sent != nil { Hint(key: "esc", what: "Remove") } else { Hint(key: "⌘N", what: "New chat") }
                     } else {
                         Button { model.toggleSearch() } label: { Hint(key: "⌘K", what: "List").contentShape(Rectangle()) }.buttonStyle(.plain)
@@ -59,7 +59,7 @@ struct MainView: View {
                 }
                 .padding(.leading, 20)
                 .frame(width: Self.listWidth + 1)
-                if let t = model.current { ActionBar(model: model, thread: t).padding(.horizontal, 20).frame(maxWidth: .infinity, alignment: .leading) } else { Spacer() }
+                if let t = model.current { ActionBar(model: model, thread: t).padding(.horizontal, 20).frame(maxWidth: .infinity, alignment: .leading) } else if case .found(let f)? = model.shown { FoundBar(model: model, found: f).padding(.horizontal, 20); Spacer() } else { Spacer() }
             }
             .font(.system(size: 12))
             .frame(height: 36)
@@ -75,15 +75,15 @@ struct MainView: View {
     }
     private var enter: String {
         if case .search? = model.shown { return "Search" }
-        guard case .found(let f)? = model.shown else { return model.shown?.thread?.asks == true ? "Answer" : "Open" }
-        return f.url == nil ? "Attach" : "Open"
+        return model.shown?.thread?.asks == true ? "Answer" : "Open"
     }
 
     @ViewBuilder private var detail: some View {
         switch model.shown {
-        case .thread(let t), .said(let t, _): conversation(t)
+        case .thread(let t): conversation(t)
+        case .said(let t, _)?: VStack(spacing: 0) { DetailHeader(model: model, thread: t); rule; ReaderView(model: model, row: .said(t, "")) }
         case .offer(let o): OfferView(model: model, offer: o)
-        case .found(let f): FoundView(found: f)
+        case .found(let f): FoundView(model: model, row: .found(f), found: f)
         case .search: SearchView(places: model.searchPlaces)
         case nil:
             Text(model.loaded && model.threads.isEmpty ? "No chats yet. Type a message to start one." : "").foregroundStyle(Theme.quiet)
@@ -465,22 +465,4 @@ private struct SearchView: View {
     }
 
     private var others: [String] { places.dropFirst().map(AppModel.name) }
-}
-
-private struct FoundView: View {
-    let found: Found
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(found.title).font(.system(size: 15, weight: .semibold))
-                if !found.folder.isEmpty { Text(found.folder).foregroundStyle(Theme.quiet) }
-                if !found.line.isEmpty { Text(found.line) }
-                if found.url != nil { Hint(key: "⇥", what: "Attach it to a conversation").font(.system(size: 12)).padding(.top, 6) }
-            }
-            .font(.system(size: 13)).lineSpacing(3)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
-        }
-    }
 }

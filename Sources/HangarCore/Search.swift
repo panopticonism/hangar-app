@@ -58,5 +58,25 @@ public enum Search {
         return fresh ?? all.first
     }
 
+    static let loosely: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+    static func words(_ query: String) -> [String] { fold(query).split(whereSeparator: \.isWhitespace).map(String.init) }
+
+    /// Where the words are: all of them in a row, or else each by itself.
+    public static func ranges(of query: String, in text: String) -> [NSRange] {
+        let s = text as NSString
+        func all(_ w: String) -> [NSRange] {
+            var out: [NSRange] = [], from = 0
+            while from < s.length {
+                let r = s.range(of: w, options: loosely, range: NSRange(location: from, length: s.length - from))
+                guard r.length > 0 else { break }
+                out.append(r)
+                from = NSMaxRange(r)
+            }
+            return out
+        }
+        let words = words(query), together = words.isEmpty ? [] : all(words.joined(separator: " "))
+        return together.isEmpty ? Set(words).flatMap(all).sorted { $0.location < $1.location } : together
+    }
+
     static func fold(_ s: String) -> String { s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
 }

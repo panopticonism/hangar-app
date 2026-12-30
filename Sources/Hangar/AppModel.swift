@@ -183,8 +183,11 @@ final class AppModel {
     /// The words you last searched with, and what came back so far from your conversations ("") and from each source.
     private var searched: String?
     private var answers: [String: Answer] = [:]
+    /// What shows of the ones you've stopped on, by row.
+    private(set) var readings: [String: Reading] = [:]
     enum Answer { case searching, rows([Row]), failed(String) }
     @ObservationIgnored private var searching: Task<Void, Never>?
+    @ObservationIgnored private var attaching: Task<Void, Never>?
     @ObservationIgnored private let talk = Talk()
     @ObservationIgnored private var sources: [String: Source] = [:]
     private(set) var loaded = false
@@ -339,7 +342,7 @@ final class AppModel {
         guard r.indices.contains(i) else { return }
         switch r[i] {
         case .thread(let t), .said(let t, _): if give(to: t) { open(t.id) }
-        case .found(let f): if let url = f.url { stepAside(); NSWorkspace.shared.open(url) } else { attach(i) }
+        case .found(let f): if let url = f.url { visit(url) } else { attach(i) }
         case .search: search()
         case .offer(.chat(let t)): newChat(t)
         case .offer(.ticket): nameTicket()
@@ -425,6 +428,67 @@ final class AppModel {
         searching?.cancel()
         searched = nil
         answers = [:]
+        readings = [:]
+    }
+
+    // MARK: Reading what was found
+
+    /// Reads just the part with the words, once you stop on a row.
+    func read(_ row: Row) async {
+        guard let q = searched, readings[row.id] == nil else { return }
+        readings[row.id] = Reading()
+        await fill(row, q)
+    }
+
+    /// ⌘↓: more of it, before and after.
+    func readMore() {
+        guard let row = shown, let q = searched, var r = readings[row.id], r.hasMore, !r.loading else { return }
+        r.around = r.around * 3 + 2
+        readings[row.id] = r
+        Task { await fill(row, q, more: true) }
+    }
+
+    /// ⌘F again: the next place the words are in what shows.
+    func nextMatch() {
+        guard let id = shown?.id, let r = readings[id], r.matches.count > 1 else { return }
+        readings[id]?.at = (r.at + 1) % r.matches.count
+    }
+
+    private func fill(_ row: Row, _ q: String, more: Bool = false) async {
+        guard var r = readings[row.id] else { return }
+        switch row {
+        case .said(let t, _):
+            guard let p = await talk.passage(q, in: t, paths: store.paths, around: r.around) else { r.loading = false; r.problem = "It's no longer there."; break }
+            let (text, start) = Markdown.text(p)
+            r.show(text, q, startingAt: start)
+            r.hasMore = p.hasMore
+        case .found(let f):
+            do {
+                var page: Page
+                if let had = r.page { page = had } else if f.url == nil { page = Page(f.text) } else { page = Page(try await part(of: f) ?? f.line) }
+                if more {
+                    if page.shown.upperBound + 60 > page.lines.count, let n = page.next, let s = try await part(of: f, from: n) { page.add(s) }
+                    page.more()
+                } else {
+                    var parts = 1
+                    while !page.find(q, line: f.line), parts < 10, let n = page.next, let s = try await part(of: f, from: n) { page.add(s); parts += 1 }
+                }
+                r.page = page
+                r.show(Markdown.text(page.excerpt, inCode: page.startsInCode), q)
+                r.hasMore = page.hasMore
+            } catch {
+                r.loading = false
+                r.problem = (error as? Problem)?.text ?? "\(f.source) couldn't open it."
+            }
+        default: return
+        }
+        // Unless you've searched for something else meanwhile
+        if searched == q { readings[row.id] = r }
+    }
+
+    private func part(of f: Found, from offset: Int? = nil) async throws -> String? {
+        guard let source = sources[f.source], let tool = store.sources[f.source] else { return nil }
+        return try await source.read(f, foundWith: tool, from: offset)
     }
 
     /// What comes in late doesn't move the highlight to another row.
@@ -470,7 +534,23 @@ final class AppModel {
 
     /// Takes something a source found along, like something sent.
     func attach(_ i: Int) {
-        guard rows.indices.contains(i), case .found(let f) = rows[i], let s = Sent(text: f.text, app: f.source) else { return }
+        guard rows.indices.contains(i), case .found(let f) = rows[i], attaching == nil else { return }
+        guard f.url != nil else { take(f, f.text); return }
+        var page = readings[rows[i].id]?.page
+        attaching = Task {
+            defer { attaching = nil }
+            let q = searched
+            // All of it this time. If that fails, what the search said is still something
+            if page == nil { page = (try? await part(of: f)).flatMap { $0.map { Page($0) } } }
+            var parts = 1
+            while parts < 30, let n = page?.next, let s = try? await part(of: f, from: n) { page?.add(s); parts += 1 }
+            guard searched == q, screen == .list else { return }
+            take(f, page.map { "\(f.title)\n\(f.uri)\n\n\($0.text)" } ?? f.text)
+        }
+    }
+
+    private func take(_ f: Found, _ text: String) {
+        guard let s = Sent(text: text, app: f.source) else { return }
         query = ""
         sent = s.fitted(store.paths)
         highlighted = 0

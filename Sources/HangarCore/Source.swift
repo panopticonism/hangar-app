@@ -42,6 +42,8 @@ public struct Found: Sendable, Equatable, Identifiable {
     /// The folder it's in, when its name is a path.
     public var folder = ""
     public var line: String
+    /// What the server calls it, and its address there.
+    public var name = "", uri = ""
     /// Where it opens, if the server says so.
     public var url: URL?
     /// What a Claude gets.
@@ -53,6 +55,7 @@ public actor Source {
     public nonisolated let server: Server
     private var ready = false
     private var next = 0
+    private var tools: [[String: Any]]?
     // Over HTTP
     private var session: String?
     private lazy var web = URLSession(configuration: .ephemeral, delegate: StayPut(), delegateQueue: nil)
@@ -69,6 +72,7 @@ public actor Source {
     /// The tool it searches with, and what that calls the words to look for: only one that says it changes nothing.
     public func searchTool() async throws -> SearchTool {
         let tools = try await call("tools/list")["tools"] as? [[String: Any]] ?? []
+        self.tools = tools
         guard let t = Self.pick(tools) else { throw Problem(text: "\(server.name) has no search Hangar can use.") }
         return t
     }
@@ -93,6 +97,33 @@ public actor Source {
         return Self.found(content, source: server.name)
     }
 
+    /// The tool that opens what the search tool finds: search_notes has read_note, search has fetch.
+    static func reader(_ tools: [[String: Any]], for search: SearchTool) -> (tool: SearchTool, inParts: Bool)? {
+        func parts(_ s: String) -> [String] { s.lowercased().split { !$0.isLetter && !$0.isNumber }.map { $0.hasSuffix("s") ? String($0.dropLast()) : String($0) } }
+        let of = parts(search.name).filter { $0 != "search" }, verbs = ["read", "get", "fetch", "open"]
+        for t in tools {
+            guard let name = t["name"] as? String, (t["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool == true,
+                  let schema = t["inputSchema"] as? [String: Any], let properties = schema["properties"] as? [String: [String: Any]],
+                  let required = schema["required"] as? [String], required.count == 1, ["path", "id", "uri", "url", "name"].contains(required[0]),
+                  properties[required[0]]?["type"] as? String == "string" else { continue }
+            let p = parts(name)
+            guard p.contains(where: verbs.contains), p.filter({ !verbs.contains($0) }) == of else { continue }
+            return (SearchTool(name: name, argument: required[0]), properties["offset"]?["type"] as? String == "integer")
+        }
+        return nil
+    }
+
+    /// What's behind a result, or its next part. Nil when the server has no way to open it.
+    public func read(_ f: Found, foundWith search: SearchTool, from offset: Int? = nil) async throws -> String? {
+        if tools == nil { tools = try await call("tools/list")["tools"] as? [[String: Any]] ?? [] }
+        guard let (tool, inParts) = Self.reader(tools ?? [], for: search), offset == nil || inParts else { return nil }
+        var arguments: [String: Any] = [tool.argument: ["uri", "url"].contains(tool.argument) || f.name.isEmpty ? f.uri : f.name]
+        if let offset { arguments["offset"] = offset }
+        let r = try await call("tools/call", ["name": tool.name, "arguments": arguments])
+        guard r["isError"] as? Bool != true else { throw Problem(text: "\(server.name) couldn't open it.") }
+        return (r["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n\n")
+    }
+
     /// A link is a result of its own. Without any, everything it says is one.
     static func found(_ content: [[String: Any]], source: String) -> [Found] {
         func line(_ s: String) -> String { String(s.trimmingCharacters(in: CharacterSet(charactersIn: "#*-• \t")).prefix(300)) }
@@ -103,7 +134,7 @@ public actor Source {
             let url = URL(string: uri).flatMap { ["file", nil].contains($0.scheme?.lowercased()) ? nil : $0 }
             let name = c["name"] as? String ?? ""
             let folder = c["title"] is String && !name.contains("://") ? name.split(separator: "/").dropLast().joined(separator: "/") : ""
-            return Found(id: "\(source):\(uri)", source: source, title: line(title), folder: line(folder), line: line(about.split(separator: "\n").first.map(String.init) ?? ""), url: url,
+            return Found(id: "\(source):\(uri)", source: source, title: line(title), folder: line(folder), line: line(about.split(separator: "\n").first.map(String.init) ?? ""), name: name, uri: uri, url: url,
                          text: [title, uri, about].filter { !$0.isEmpty }.joined(separator: "\n"))
         }
         if !links.isEmpty { return links }
