@@ -414,6 +414,28 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     #expect(Set(threads().keys) == ["ABC-1", chat.id])
     #expect(!Work.mentions("fix/xyz-9-slower", "fix/xyz-9-slow"))
 
+    // Not a ticket of its own either while the command still runs, or when it fails or is cancelled later on
+    func hook(_ event: String, _ command: String, _ use: String) throws {
+        let input: [String: Any] = ["hook_event_name": event, "tool_name": "Bash", "tool_use_id": use, "tool_input": ["command": command], "error": "Exit code 1"]
+        Hook.record(try #require(Hook.events[event]), thread: "ABC-1", input: try JSONSerialization.data(withJSONObject: input), paths: p)
+    }
+    for (branch, end) in [("feat/one", "PostToolUseFailure"), ("feat/two", "Stop")] {
+        let command = "git -C api worktree add -q -b \(branch) ../api.worktrees/\(branch.dropFirst(5)) && npm test"
+        try hook("PreToolUse", command, branch.replacingOccurrences(of: "/", with: "-"))
+        try sh("cd '\(root)'; " + command.replacingOccurrences(of: " && npm test", with: ""))
+        // Another of its commands, meanwhile
+        try hook("PreToolUse", "ls", "other"); try hook("PostToolUse", "ls", "other")
+        #expect(Set(threads().keys) == ["ABC-1", chat.id])
+        try hook(end, command, branch.replacingOccurrences(of: "/", with: "-"))
+        #expect(Set(threads().keys) == ["ABC-1", chat.id])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: p.making.path).isEmpty)
+    }
+    // One you make yourself meanwhile is still its own
+    try hook("PreToolUse", "git worktree add -b feat/three x", "three")
+    try sh("cd '\(root)'; git -C api worktree add -q -b mine-1 ../api.worktrees/mine")
+    #expect(threads()["MINE-1"] != nil)
+    try sh("cd '\(root)'; git -C api worktree remove ../api.worktrees/mine")
+
     let t = try #require(threads()[chat.id])
     #expect(Removal.plan(t, heads: [:]).run(paths: p, heads: [:]) == nil)
     #expect(Set(threads().keys) == ["ABC-1"])

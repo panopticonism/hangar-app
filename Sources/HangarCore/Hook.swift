@@ -3,7 +3,7 @@ import Foundation
 /// How Hangar knows what each Claude is doing: Claude Code runs `Hangar hook <state>` as things happen.
 /// The hooks are given to the Claudes Hangar starts, so your own Claude settings stay as they are.
 public enum Hook {
-    static let events = ["UserPromptSubmit": "working", "PreToolUse": "working", "PostToolUse": "working",
+    static let events = ["UserPromptSubmit": "working", "PreToolUse": "working", "PostToolUse": "working", "PostToolUseFailure": "working",
                          "Notification": "needs-input", "Stop": "done", "SessionStart": "idle", "SessionEnd": "ended"]
 
     /// For `claude --settings`. `reads` is a folder it can read from without asking.
@@ -23,13 +23,13 @@ public enum Hook {
     /// The notifications that wait for you; the others only tell you something.
     static let waits: Set<String?> = ["permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input", "quota_auto_resume_stale"]
 
-    /// A shell command that has run, and what it printed.
-    private static func finishedCommand(_ input: Data) -> (String, String)? {
-        guard let j = try? JSONSerialization.jsonObject(with: input) as? [String: Any], j["hook_event_name"] as? String == "PostToolUse",
+    /// A shell command, and what it printed or why it failed.
+    private static func command(_ input: Data) -> (command: String, output: String, use: String)? {
+        guard let j = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
               let command = (j["tool_input"] as? [String: Any])?["command"] as? String else { return nil }
-        let r = j["tool_response"]
+        let r = j["tool_response"] ?? j["error"]
         let parts = (r as? [String: Any]).map { [$0["stdout"], $0["stderr"]].compactMap { $0 as? String } } ?? [r as? String].compactMap { $0 }
-        return (command, parts.joined(separator: "\n"))
+        return (command, parts.joined(separator: "\n"), j["tool_use_id"] as? String ?? "")
     }
 
     /// Saves what a Claude is doing, from the hook's input.
@@ -41,8 +41,14 @@ public enum Hook {
         let file = paths.status.appending(path: thread.replacingOccurrences(of: "/", with: "_") + ".json")
         let last = try? JSONDecoder().decode(StatusRecord.self, from: Data(contentsOf: file))
         let known = last?.session ?? ""
-        if let (command, output) = finishedCommand(input) {
-            Work.claim(for: thread, command: command, output: output, since: Date(timeIntervalSince1970: (last?.at ?? Date().timeIntervalSince1970) - 1), paths: paths)
+        switch i?.hook_event_name {
+        case "PreToolUse": if let c = command(input) { Making.begin(c.command, use: c.use, thread: thread, paths: paths) }
+        case "PostToolUse", "PostToolUseFailure":
+            guard let c = command(input) else { break }
+            Work.claim(for: thread, command: c.command, output: c.output, since: Date(timeIntervalSince1970: (last?.at ?? Date().timeIntervalSince1970) - 1), paths: paths)
+            Making.end(use: c.use, paths: paths)
+        case "UserPromptSubmit", "Stop", "SessionEnd": Making.endAll(of: thread, paths: paths)
+        default: break
         }
         let session = i?.session_id ?? ""
         // After /clear or a resume, the old session's end can come after the new one's start

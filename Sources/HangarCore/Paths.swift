@@ -17,6 +17,8 @@ public struct Paths: Sendable {
     public var reviews: URL { data.appending(path: "reviews") }
     /// Tickets started before they had a repo, and the branches each Claude made.
     public var work: URL { data.appending(path: "work") }
+    /// The commands that are making worktrees right now.
+    public var making: URL { data.appending(path: "making") }
     /// What each Claude is doing, from its hooks.
     public var status: URL { data.appending(path: "status") }
     public var prompts: URL { data.appending(path: "prompts") }

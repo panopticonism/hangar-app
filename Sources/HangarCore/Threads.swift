@@ -159,6 +159,7 @@ public final class ThreadStore: @unchecked Sendable {
 
         let work = jsonRecords(Work.self, in: paths.work)
         let owner = Dictionary(work.flatMap { w in w.branches.map { ($0, w.thread) } }, uniquingKeysWith: { a, _ in a })
+            .merging(start.map { Work.beingMade(in: $0, paths: paths) } ?? [:]) { a, _ in a }
         func real(_ dir: String) -> String { URL(filePath: dir).resolvingSymlinksInPath().path }
         let reviews = jsonRecords(Review.self, in: paths.reviews), reviewed = Set(reviews.map { real($0.dir) })
         let known = Set(chats.map { "chat:\($0.id)" })
