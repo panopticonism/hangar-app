@@ -170,8 +170,8 @@ final class AppModel {
     }
 
     enum Row: Identifiable {
-        case thread(Thread), offer(Offer), said(Thread, String), found(Found)
-        var id: String { switch self { case .thread(let t): t.id; case .offer(let o): "offer:\(o.id)"; case .said(let t, _): "said:\(t.id)"; case .found(let f): "found:\(f.id)" } }
+        case thread(Thread), offer(Offer), search, said(Thread, String), found(Found)
+        var id: String { switch self { case .thread(let t): t.id; case .offer(let o): "offer:\(o.id)"; case .search: "search"; case .said(let t, _): "said:\(t.id)"; case .found(let f): "found:\(f.id)" } }
         var thread: Thread? { if case .thread(let t) = self { t } else { nil } }
     }
 
@@ -180,10 +180,10 @@ final class AppModel {
     private(set) var sent: Sent?
     /// What goes into a conversation's prompt as soon as its Claude can take it.
     private(set) var held: [String: Sent] = [:]
-    /// What the last search found besides titles: in conversations, and in each source, or why it couldn't.
-    private(set) var said: [Talk.Match] = []
-    private(set) var found: [String: [Found]] = [:]
-    private(set) var troubles: [String: String] = [:]
+    /// The words you last searched with, and what came back so far from your conversations ("") and from each source.
+    private var searched: String?
+    private var answers: [String: Answer] = [:]
+    enum Answer { case searching, rows([Row]), failed(String) }
     @ObservationIgnored private var searching: Task<Void, Never>?
     @ObservationIgnored private let talk = Talk()
     @ObservationIgnored private var sources: [String: Source] = [:]
@@ -202,7 +202,7 @@ final class AppModel {
     @ObservationIgnored var focus: (NSView) -> Void = { _ in }
     @ObservationIgnored var hasFocus: (NSView) -> Bool = { _ in false }
     private(set) var screen = Screen.list
-    var query = "" { didSet { if query != oldValue, !isNamingTicket { highlighted = 0 }; if query != oldValue { picking = nil; searchFurther() } } }
+    var query = "" { didSet { if query != oldValue, !isNamingTicket { highlighted = 0 }; if query != oldValue { picking = nil; if screen == .list { endSearch() } } } }
     var highlighted = 0
     var pinned = false
     /// Which chat or ticket you're picking one of several for, and the action's key.
@@ -309,9 +309,8 @@ final class AppModel {
     var rows: [Row] {
         let found = results.map(Row.thread), new = offers.map(Row.offer)
         if newChatTitle == nil { return new + (showsDone ? found : found.filter { r in r.thread.map { Search.group($0) != .done || $0.id == onScreenNow } ?? true }) }
-        let shown = Set(results.map(\.id))
-        let said = said.filter { !shown.contains($0.thread) }.prefix(3).compactMap { m in thread(m.thread).map { Row.said($0, m.line) } }
-        return found + new + said + self.found.sorted { $0.key < $1.key }.flatMap { $0.value.prefix(3) }.map(Row.found)
+        if let answers = searchAnswers { return answers.flatMap { a -> [Row] in if case .rows(let r) = a.answer { r } else { [] } } }
+        return found + new + (canSearch ? [.search] : [])
     }
     var rowCount: Int { rows.count }
     var done: [Thread] { threads.filter { Search.group($0) == .done } }
@@ -341,6 +340,7 @@ final class AppModel {
         switch r[i] {
         case .thread(let t), .said(let t, _): if give(to: t) { open(t.id) }
         case .found(let f): if let url = f.url { stepAside(); NSWorkspace.shared.open(url) } else { attach(i) }
+        case .search: search()
         case .offer(.chat(let t)): newChat(t)
         case .offer(.ticket): nameTicket()
         case .offer(.review(let l)): review(l)
@@ -353,7 +353,7 @@ final class AppModel {
         guard r.indices.contains(i) else { return }
         picking = nil
         switch r[i] {
-        case .offer: openRow(i)
+        case .offer, .search: openRow(i)
         case .thread(let t) where sent == nil && sessions[t.id]?.running == true: openRow(i)
         default:
             if screen == .list, highlighted == i { openRow(i); return }
@@ -362,38 +362,49 @@ final class AppModel {
         }
     }
 
-    // MARK: Searching further
+    // MARK: Searching inside
 
-    private enum Further: Sendable { case said([Talk.Match]), found(String, [Found]), failed(String, String?) }
+    var canSearch: Bool { newChatTitle.map { $0.count > 1 && !$0.contains("://") } ?? false }
 
-    /// Inside conversations and in the sources you've picked, once you stop typing. A few words only: longer ones are a message, not a search.
-    private func searchFurther() {
-        searching?.cancel()
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard screen == .list, q.count > 2, q.count <= 60, q.split(whereSeparator: \.isWhitespace).count <= 6, !q.contains("://") else {
-            (said, found, troubles) = ([], [:], [:])
-            return
+    /// Where a search looks. What you've copied goes to a conversation, so only those then.
+    var searchPlaces: [String] { [""] + (sent == nil ? store.sources.keys.sorted() : []) }
+
+    /// What the search on screen found, by place. Nil while the list is only being narrowed.
+    var searchAnswers: [(place: String, answer: Answer)]? {
+        guard searched != nil, searched == newChatTitle else { return nil }
+        return answers.sorted { $0.key < $1.key }.map { p, a in
+            // One of them may have been deleted or have moved on since
+            guard case .rows(let r) = a else { return (p, a) }
+            return (p, .rows(r.compactMap { if case .said(let t, let line) = $0 { thread(t.id).map { .said($0, line) } } else { $0 } }))
         }
-        let threads = threads, paths = store.paths, picked = sent == nil ? store.sources : [:], start = start
+    }
+
+    /// Looks inside conversations and in the sources you've picked. Only when asked: typing just narrows the list.
+    func search() {
+        guard screen == .list, canSearch, let q = newChatTitle else { return }
+        endSearch()
+        let threads = threads, paths = store.paths, start = start, places = searchPlaces, tools = store.sources
+        searched = q
+        answers = Dictionary(uniqueKeysWithValues: places.map { ($0, .searching) })
+        highlighted = 0
         searching = Task {
-            try? await Task.sleep(for: .milliseconds(300))
+            let servers = places.count == 1 ? [] : await Task.detached { Server.all(paths, start: start) }.value
             guard !Task.isCancelled else { return }
-            let servers = picked.isEmpty ? [] : await Task.detached { Server.all(paths, start: start) }.value
-            found = found.filter { picked[$0.key] != nil }
-            await withTaskGroup(of: Further.self) { group in
+            for p in places.dropFirst() where !servers.contains(where: { $0.name == p }) { answers[p] = .failed("It's no longer set up in Claude Code.") }
+            await withTaskGroup(of: Reply.self) { group in
                 // Side by side: the first look into a long conversation takes a few seconds
                 group.addTask { [talk] in .said(await talk.search(q, in: threads, paths: paths)) }
-                for s in servers {
-                    guard let tool = picked[s.name] else { continue }
+                for s in servers where places.contains(s.name) {
+                    guard let tool = tools[s.name] else { continue }
                     let source = source(s)
-                    group.addTask { do { return .found(s.name, try await source.search(q, with: tool)) } catch { return .failed(s.name, (error as? Problem)?.text) } }
+                    group.addTask { do { return .found(s.name, try await source.search(q, with: tool)) } catch { return .failed(s.name, (error as? Problem)?.text ?? "\(s.name) couldn't search.") } }
                 }
                 for await r in group where !Task.isCancelled {
                     keepingRow {
                         switch r {
-                        case .said(let m): said = m
-                        case .found(let name, let f): found[name] = f; troubles[name] = nil
-                        case .failed(let name, let why): found[name] = nil; troubles[name] = why
+                        case .said(let m): answers[""] = .rows(m.prefix(20).compactMap { m in thread(m.thread).map { .said($0, m.line) } })
+                        case .found(let place, let f): answers[place] = .rows(f.prefix(20).map(Row.found))
+                        case .failed(let place, let why): answers[place] = .failed(why)
                         }
                     }
                 }
@@ -401,8 +412,24 @@ final class AppModel {
         }
     }
 
+    /// Not a tuple of place and answer: with one, the optimized build crashed here (Swift 6.4).
+    private enum Reply: Sendable { case said([Talk.Match]), found(String, [Found]), failed(String, String) }
+
+    /// Back to the list, narrowed by the same words.
+    func leaveSearch() {
+        endSearch()
+        highlighted = 0
+    }
+
+    private func endSearch() {
+        searching?.cancel()
+        searched = nil
+        answers = [:]
+    }
+
     /// What comes in late doesn't move the highlight to another row.
     private func keepingRow(_ change: () -> Void) {
+        guard screen == .list else { change(); return }
         let before = rows, id = before.indices.contains(highlighted) ? before[highlighted].id : nil
         change()
         if let i = rows.firstIndex(where: { $0.id == id }) { highlighted = i } else { highlighted = min(highlighted, max(0, rowCount - 1)) }
@@ -426,7 +453,7 @@ final class AppModel {
         guard store.sources[name] == nil else {
             do { try store.setSource(name, nil) } catch { problem = "Couldn't save that: \(error.localizedDescription)" }
             if let s = sources.removeValue(forKey: name) { Task { await s.stop() } }
-            found[name] = nil; troubles[name] = nil
+            answers[name] = nil
             return
         }
         guard busy == nil, let server = Server.all(store.paths, start: start).first(where: { $0.name == name }) else { return }
@@ -436,7 +463,7 @@ final class AppModel {
             defer { busy = nil }
             do {
                 try store.setSource(name, try await source(server).searchTool())
-                searchFurther()
+                if searchAnswers != nil { search() }
             } catch { problem = (error as? Problem)?.text ?? "Couldn't save that: \(error.localizedDescription)" }
         }
     }
@@ -845,8 +872,9 @@ final class AppModel {
     /// From choosing a label or naming a ticket.
     func goBack() {
         switch screen { case .label, .name, .newTicket: break; default: return }
-        screen = before.screen
+        // In this order, so what a search found is still there
         query = before.query
+        screen = before.screen
         highlighted = min(before.row, max(0, rowCount - 1))
         onScreen()
     }

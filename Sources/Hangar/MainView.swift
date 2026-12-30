@@ -50,7 +50,7 @@ struct MainView: View {
                 HStack(spacing: 14) {
                     if searching {
                         Hint(key: "⏎", what: enter); Hint(key: "↑↓", what: "Move")
-                        if !model.query.isEmpty { Hint(key: "esc", what: "Clear") } else if model.sent != nil { Hint(key: "esc", what: "Remove") } else { Hint(key: "⌘N", what: "New chat") }
+                        if model.searchAnswers != nil { Hint(key: "esc", what: "Back") } else if !model.query.isEmpty { Hint(key: "esc", what: "Clear") } else if model.sent != nil { Hint(key: "esc", what: "Remove") } else { Hint(key: "⌘N", what: "New chat") }
                     } else {
                         Button { model.toggleSearch() } label: { Hint(key: "⌘K", what: "List").contentShape(Rectangle()) }.buttonStyle(.plain)
                         NextButton(model: model)
@@ -74,6 +74,7 @@ struct MainView: View {
         IconButton(icon: model.pinned ? "pin.fill" : "pin", key: "⌘P", help: model.pinned ? "Unpin" : "Keep on top", lit: model.pinned, action: pin)
     }
     private var enter: String {
+        if case .search? = model.shown { return "Search" }
         guard case .found(let f)? = model.shown else { return model.shown?.thread?.asks == true ? "Answer" : "Open" }
         return f.url == nil ? "Attach" : "Open"
     }
@@ -83,6 +84,7 @@ struct MainView: View {
         case .thread(let t), .said(let t, _): conversation(t)
         case .offer(let o): OfferView(model: model, offer: o)
         case .found(let f): FoundView(found: f)
+        case .search: SearchView(places: model.searchPlaces)
         case nil:
             Text(model.loaded && model.threads.isEmpty ? "No chats yet. Type a message to start one." : "").foregroundStyle(Theme.quiet)
         }
@@ -208,28 +210,28 @@ struct ListView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
-                        let title = heading(r)
-                        if !title.isEmpty, i == 0 || heading(rows[i - 1]) != title {
-                            if r.thread.map(Search.group) == .done { doneHeading } else {
-                                Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.quiet)
-                                    .padding(.horizontal, 12).padding(.top, i == 0 ? 4 : 12).padding(.bottom, 3)
+                    if let answers = model.searchAnswers {
+                        ForEach(Array(answers.enumerated()), id: \.element.place) { n, a in
+                            headingText(AppModel.name(of: a.place), first: n == 0)
+                            switch a.answer {
+                            case .searching: note("Searching")
+                            case .failed(let why): note(why)
+                            case .rows(let found):
+                                if found.isEmpty { note("Nothing found") }
+                                let before = answers[..<n].reduce(0) { if case .rows(let r) = $1.answer { $0 + r.count } else { $0 } }
+                                ForEach(Array(found.enumerated()), id: \.element.id) { i, r in row(r, before + i, selected) }
                             }
                         }
-                        RowView(model: model, row: r, selected: i == selected)
-                            .onTapGesture { model.clickRow(i) }
-                            .contextMenu {
-                                if let t = r.thread {
-                                    Button("Open") { model.open(t.id) }
-                                    Divider()
-                                    ForEach(model.actions(for: t)) { a in Button(a.title, role: a == .delete ? .destructive : nil) { if [.changes, .folder].contains(a) { model.choose(a, on: t) } else { model.act(a, on: t) } } }
-                                }
+                    } else {
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
+                            let title = heading(r)
+                            if !title.isEmpty, i == 0 || heading(rows[i - 1]) != title {
+                                if r.thread.map(Search.group) == .done { doneHeading } else { headingText(title, first: i == 0) }
                             }
+                            row(r, i, selected)
+                        }
                     }
                     if model.newChatTitle == nil, !rows.contains(where: { $0.thread.map(Search.group) == .done }), !model.done.isEmpty { doneHeading }
-                    ForEach(model.troubles.sorted { $0.key < $1.key }, id: \.key) { _, why in
-                        Text(why).font(.system(size: 11.5)).foregroundStyle(Theme.quiet).padding(.horizontal, 12).padding(.top, 10)
-                    }
                 }
                 .padding(8)
             }
@@ -237,9 +239,27 @@ struct ListView: View {
         }
     }
 
-    private func heading(_ r: AppModel.Row) -> String {
-        guard let t = r.thread else { return r.heading }
-        return model.newChatTitle == nil ? Search.heading(t) : ""
+    private func row(_ r: AppModel.Row, _ i: Int, _ selected: Int) -> some View {
+        RowView(model: model, row: r, selected: i == selected)
+            .onTapGesture { model.clickRow(i) }
+            .contextMenu {
+                if let t = r.thread {
+                    Button("Open") { model.open(t.id) }
+                    Divider()
+                    ForEach(model.actions(for: t)) { a in Button(a.title, role: a == .delete ? .destructive : nil) { if [.changes, .folder].contains(a) { model.choose(a, on: t) } else { model.act(a, on: t) } } }
+                }
+            }
+    }
+
+    private func heading(_ r: AppModel.Row) -> String { model.newChatTitle == nil ? r.thread.map(Search.heading) ?? "" : "" }
+
+    private func headingText(_ s: String, first: Bool) -> some View {
+        Text(s).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.quiet)
+            .padding(.horizontal, 12).padding(.top, first ? 4 : 12).padding(.bottom, 3)
+    }
+
+    private func note(_ s: String) -> some View {
+        Text(s).font(.system(size: 12)).foregroundStyle(Theme.quiet).padding(.horizontal, 12).padding(.vertical, 5)
     }
 
     private var doneHeading: some View {
@@ -275,7 +295,7 @@ private struct RowView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(title).font(.system(size: 13.5)).lineLimit(1)
                     Spacer(minLength: 0)
-                    if let t = row.thread { AgeText(thread: t) } else if case .offer(.chat) = row { KeyText(key: "⌘⏎") }
+                    if let t = row.thread { AgeText(thread: t) } else if case .offer(.chat) = row { KeyText(key: "⌘⏎") } else if case .search = row { KeyText(key: "⌘F") }
                 }
                 if let d = detail { d.font(.system(size: 11.5)).foregroundStyle(Theme.quiet).lineLimit(1) }
             }
@@ -295,6 +315,7 @@ private struct RowView: View {
                 Image(systemName: t.icon).font(.system(size: 11, weight: .bold)).foregroundStyle(t.color).help(t.word)
             } else { quiet(t.kind == .chat ? "bubble.left" : t.kind == .ticket ? "tag" : "eye") }
         case .offer: Image(systemName: "plus").font(.system(size: 11, weight: .bold)).foregroundStyle(SwiftUI.Color(nsColor: Theme.accent))
+        case .search: Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .bold)).foregroundStyle(SwiftUI.Color(nsColor: Theme.accent))
         case .said: quiet("text.bubble")
         case .found: quiet("doc.text")
         }
@@ -306,6 +327,7 @@ private struct RowView: View {
         switch row {
         case .thread(let t), .said(let t, _): t.title
         case .found(let f): f.title
+        case .search: "Search inside"
         case .offer(.chat): "New chat"
         case .offer(.ticket): "New ticket"
         case .offer(.review): "Review pull request"
@@ -314,6 +336,7 @@ private struct RowView: View {
 
     private var detail: Text? {
         switch row {
+        case .search: return Text(model.searchPlaces.map(AppModel.name).joined(separator: ", "))
         case .said(_, let line): return Text(line)
         case .found(let f): let s = [f.folder, f.line].first { !$0.isEmpty }; return s.map { Text($0) }
         case .offer(.chat(let s)): return Text(s.isEmpty ? "With what you copied" : s)
@@ -424,6 +447,24 @@ private struct OfferView: View {
     }
 
     private var place: String { ((model.start ?? "") as NSString).lastPathComponent }
+}
+
+/// What searching looks in, before you do.
+private struct SearchView: View {
+    let places: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Search inside").font(.system(size: 15, weight: .semibold))
+            Text("Looks for these words in what was said in your conversations\(others.isEmpty ? "" : ", and in \(others.formatted(.list(type: .and)))").").foregroundStyle(Theme.quiet)
+        }
+        .font(.system(size: 13)).lineSpacing(3)
+        .frame(maxWidth: 560, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(20)
+    }
+
+    private var others: [String] { places.dropFirst().map(AppModel.name) }
 }
 
 private struct FoundView: View {

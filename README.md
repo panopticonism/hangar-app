@@ -8,7 +8,7 @@ Run several Claude Code sessions at once, from any app. Hangar is a panel that o
 
 - **Chats:** start a Claude by typing what you want, and come back to it any time. It's the real Claude Code, in a terminal, next to your list. Stop on one and its Claude opens, and it keeps running until you quit Hangar.
 - **From any app:** copy an error, a message, a picture or a file and press ⇧⌘Space. Hangar opens with it, and you say what to do with it or pick the conversation it belongs in.
-- **Search:** also finds what was said in your conversations and, if you like, in your MCP servers that can search, such as notes or meetings. Pick them in Settings, under *Include in Search*.
+- **Search:** typing narrows the list. ⌘F also looks in what was said in your conversations and, if you like, in your MCP servers that can search, such as notes or meetings. Pick them in Settings, under *Include in Search*.
 - **At a glance:** who's waiting on you, plus each one's branches, pull requests, CI, issue and uncommitted files, also over several repos and with pull requests stacked on each other.
 - **In the menu bar:** the icon lights up with a count, green when a Claude has finished and orange when one is asking you something.
 - **Names:** tickets are named after what they're about, with the ID in a tag, and you can rename anything.
@@ -29,6 +29,7 @@ Rather work in your editor? [Hangar for VS Code](https://github.com/panopticonis
 | ⇧⌘Space | Paste what you copied into Hangar, from any app |
 | ⌘V | In the search: take a copied picture, file or several lines along |
 | ↑ ↓ ⏎, ⌘1–9 | Open a chat, ticket or review |
+| ⌘F | Search inside conversations and MCP servers for what you typed |
 | ⇥ | Attach a search result from an MCP server |
 | ⌘⏎ | Start a chat with what you typed |
 | ⌘N, ⇧⌘N | New empty chat, new ticket |
@@ -46,7 +47,7 @@ Rather work in your editor? [Hangar for VS Code](https://github.com/panopticonis
 | ⇧⏎ | New line in Claude's prompt |
 | ⌘+ ⌘− ⌘0 | Text size |
 | ⌘, | Settings: start folder, shortcut, editor, what to search, open at login |
-| esc | Clear the search, then hide. In a conversation it goes to Claude |
+| esc | Leave the results, clear the search, then hide. In a conversation it goes to Claude |
 
 ## Install
 

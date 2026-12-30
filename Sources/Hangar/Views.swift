@@ -30,8 +30,9 @@ extension AgentState {
     }
 }
 
-extension AppModel.Row {
-    var heading: String { switch self { case .said: "In conversations"; case .found(let f): f.source.prefix(1).uppercased() + f.source.dropFirst(); default: "" } }
+extension AppModel {
+    /// Of a place a search looks in.
+    static func name(of place: String) -> String { place.isEmpty ? "Conversations" : place.prefix(1).uppercased() + place.dropFirst() }
 }
 
 extension Thread {
