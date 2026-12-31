@@ -55,11 +55,21 @@ public struct Thread: Identifiable, Sendable, Equatable {
     public var asks = false
     /// Since when it has been waiting, ready or working.
     public var since: Date?
+    /// When you last sent it something.
+    public var turn: Date?
     /// Its pull requests are all merged or closed.
     public var finished = false
     /// For a ticket without worktrees: the branch to use, and what was typed to start it.
     public var branch: String?
     public var about: String?
+
+    /// Claude doesn't report your answer, only when what you approved has finished.
+    public mutating func answered() {
+        guard state == .needsInput else { return }
+        state = .working
+        asks = false
+        since = turn ?? since
+    }
 
     public var detail: String {
         let repos = Set(worktrees.map(\.repo)).sorted()
@@ -215,6 +225,7 @@ public final class ThreadStore: @unchecked Sendable {
             if [.working, .needsInput].contains(out[i].state), let session = out[i].session,
                Self.isCancelled(paths.transcript(session: session, folder: out[i].folder), since: s.at ?? 0) { out[i].state = .idle }
             out[i].asks = out[i].state == .needsInput && s.asks == true
+            out[i].turn = s.turn.map { Date(timeIntervalSince1970: $0) }
             if out[i].ready || out[i].state != .idle { out[i].since = (s.since ?? s.at).map { Date(timeIntervalSince1970: $0) } }
         }
         return out

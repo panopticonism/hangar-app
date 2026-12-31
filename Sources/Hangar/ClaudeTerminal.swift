@@ -49,6 +49,11 @@ final class ClaudeTerminal: LocalProcessTerminalView {
         }
     }
 
+    var showsPrompt: Bool {
+        guard let s = terminalContentSnapshot(region: .history(maximumScrollbackRows: 0)) else { return false }
+        return Prompt.isShown(on: s.rows.map { $0.cells.map(\.text).joined() })
+    }
+
     func look() -> (prompt: Prompt, cursor: Prompt.Spot, application: Bool)? {
         // In full screen Claude gets the click itself
         guard let s = terminalContentSnapshot(region: .viewport), s.inputState.mouseMode == .off else { return nil }

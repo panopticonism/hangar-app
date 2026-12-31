@@ -480,6 +480,8 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     t = try after("Notification", prompt)
     #expect(t.state == .needsInput && !t.asks)
     #expect(try after("Notification", #","notification_type":"agent_completed""#) == t)
+    t.answered()
+    #expect(t.state == .working && !t.asks && t.since == t.turn && t.turn != nil)
 
     // Esc
     let file = p.transcript(session: "s", folder: p.home.path)
@@ -766,6 +768,15 @@ private func pull(_ n: Int, _ branch: String, on base: String = "main", _ state:
     #expect(on.args.last?.contains("wheelScrollAccelerationEnabled") == true)
     #expect(!off.environment.contains { $0.hasPrefix("CLAUDE") })
     #expect(off.args.last?.contains("wheelScrollAccelerationEnabled") == false)
+}
+
+@Test func knowsWhenThePromptIsBack() {
+    let line = String(repeating: "─", count: 20)
+    #expect(Prompt.isShown(on: ["● Bash(sleep 100)", "", line, "❯ ", line, "  auto mode on"]))
+    #expect(Prompt.isShown(on: [line, "❯ two", "  lines", line]))
+    #expect(!Prompt.isShown(on: [line, " Bash command", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel"]))
+    #expect(!Prompt.isShown(on: ["❯ sent before", "● Hi", line, " ☐ Size", "❯ 1. Small", line, "  2. Chat about this"]))
+    #expect(!Prompt.isShown(on: []))
 }
 
 @Test func aClickInThePromptIsSomePressesAway() throws {

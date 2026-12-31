@@ -44,6 +44,12 @@ public struct Prompt: Equatable {
         guard dim.contains(false) else { return nil }
     }
 
+    /// Whether the prompt is on the screen. A question or an approval takes its place until you've answered.
+    public static func isShown(on rows: [String]) -> Bool {
+        let lines = rows.indices.filter { rows[$0].hasPrefix("───") }
+        return zip(lines, lines.dropFirst()).contains { $1 > $0 + 1 && ["❯", "!"].contains(rows[$0 + 1].first) }
+    }
+
     /// → presses to get there, or ← when negative. Nil outside the prompt.
     public func presses(from: Spot, to: Spot) -> Int? {
         guard let a = place(from), let b = place(to) else { return nil }

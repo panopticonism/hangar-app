@@ -665,6 +665,7 @@ final class AppModel {
             var t = t
             // Started here, but still in its shell or not reported by its hooks yet
             if t.state == .stopped, sessions[t.id]?.running == true { t.state = .idle }
+            if t.state == .needsInput, let s = sessions[t.id], s.running, (s.terminal as? ClaudeTerminal)?.showsPrompt == true { t.answered() }
             if t.ready, screen == .conversation(t.id), isWatched() { seen[t.id] = t.at }
             if seen[t.id] == t.at { t.ready = false }
             t.finished = isFinished(t)
