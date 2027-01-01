@@ -44,6 +44,7 @@ Rather work in your editor? [Hangar for VS Code](https://github.com/panopticonis
 | ⌘G, ⌘T | Open its pull request, or its Linear or GitHub issue |
 | 1–9 | Pick which one, when there are several |
 | ⌘S, ⇧⌘S | Terminal under the conversation, the next repo's |
+| ⇧⌘F | Terminal in full screen, and back |
 | ⌘R, ⌘L | Rename it, label it |
 | ⌘⌫, ⇧⌘⌫ | Delete it, or everything that's done |
 | ⌘P | Pin: stay open, on top of other windows |

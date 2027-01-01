@@ -255,7 +255,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             case "n": model.newChat(); return true
             case "f" where model.screen == .list: if model.searchAnswers == nil { model.search() } else { model.nextMatch() }; return true
             case "p": togglePin(); return true
-            case "e": if inConversation { model.expanded.toggle() }; return true
+            case "e": model.toggleList(); return true
             case "w": hide(); return true
             case ",": showSettings(); return true
             case "+", "=": model.fontSize += 1; return true
@@ -269,6 +269,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         if mods == [.command, .shift], model.screen == .list, key == kVK_Delete { model.askToCleanUp(); return true }
         if mods == [.command, .shift], !labelling, e.charactersIgnoringModifiers?.lowercased() == "n" { model.nameTicket(); return true }
         if mods == [.command, .shift], inConversation, e.charactersIgnoringModifiers?.lowercased() == "s" { model.nextShell(); return true }
+        if mods == [.command, .shift], inConversation, e.charactersIgnoringModifiers?.lowercased() == "f" { model.toggleFullShell(); return true }
         switch model.screen {
         case .list:
             // Enter and the arrows belong to an input method while it's composing

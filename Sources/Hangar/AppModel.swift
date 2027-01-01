@@ -200,6 +200,8 @@ final class AppModel {
     /// Which folder's shell shows under a conversation, if any.
     private(set) var shellShown: [String: String] = [:]
     @ObservationIgnored private var lastShell: [String: String] = [:]
+    /// The ones whose shell has the whole window.
+    private var fullShells: Set<String> = []
     /// Set while a shell that comes up should get the keyboard.
     @ObservationIgnored var shellTakesKeys = false
     @ObservationIgnored var focus: (NSView) -> Void = { _ in }
@@ -1054,6 +1056,7 @@ final class AppModel {
                 sessions[chat] = nil
                 shells[ticket.name] = shells.removeValue(forKey: chat)
                 shellShown[ticket.name] = shellShown.removeValue(forKey: chat)
+                if fullShells.remove(chat) != nil { fullShells.insert(ticket.name) }
                 if lastConversation == chat { lastConversation = nil }
             }
             await load()
@@ -1318,14 +1321,14 @@ final class AppModel {
         confirming = nil
         picking = nil
         if case .conversation(let id) = next { lastConversation = id }
-        shellTakesKeys = false
         let from = onScreenNow
         if next == .list || screen == .list { query = ""; highlighted = 0 }
         screen = next
+        shellTakesKeys = shellIsFull
         if next == .list, let i = rows.firstIndex(where: { $0.id == from }) { highlighted = i }
         onScreen()
         // It may have been showing next to the list already
-        if case .conversation(let id) = next, let t = sessions[id]?.terminal {
+        if case .conversation(let id) = next, let t = (shellIsFull ? shell : sessions[id])?.terminal {
             DispatchQueue.main.async { [weak self] in if self?.screen == next, t.window != nil { self?.focus(t) } }
         }
         refresh()
@@ -1394,6 +1397,29 @@ final class AppModel {
         showShell(all[(i + 1) % all.count], of: id)
     }
 
+    var shellIsFull: Bool {
+        guard case .conversation(let id) = screen else { return false }
+        return shell != nil && fullShells.contains(id)
+    }
+
+    /// ⇧⌘F: gives the shell the whole window, and back. Opens it when there's none.
+    func toggleFullShell() {
+        guard case .conversation(let id) = screen else { return }
+        if shell == nil { toggleShell() }
+        guard let shell else { return }
+        // Both terminals move, and the one that comes up last would get the keyboard
+        shellTakesKeys = true
+        if fullShells.remove(id) == nil { fullShells.insert(id) }
+        focus(shell.terminal)
+    }
+
+    /// ⌘E
+    func toggleList() {
+        guard case .conversation(let id) = screen else { return }
+        shellTakesKeys = shell.map { hasFocus($0.terminal) } ?? false
+        if shellIsFull { fullShells.remove(id); expanded = false } else { expanded.toggle() }
+    }
+
     func showShell(_ dir: String, of id: String) {
         if shells[id]?[dir] == nil {
             guard FileManager.default.fileExists(atPath: dir) else { problem = "\(dir) is gone."; return }
@@ -1414,6 +1440,7 @@ final class AppModel {
 
     private func hideShell(_ id: String) {
         shellShown[id] = nil
+        fullShells.remove(id)
         shellTakesKeys = false
         if screen == .conversation(id), let s = sessions[id] { focus(s.terminal) }
     }
@@ -1421,6 +1448,7 @@ final class AppModel {
     private func closeShells(of id: String) {
         let all = shells.removeValue(forKey: id) ?? [:]
         shellShown[id] = nil
+        fullShells.remove(id)
         lastShell[id] = nil
         all.values.forEach { $0.hangUp() }
     }

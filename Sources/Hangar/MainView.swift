@@ -9,7 +9,7 @@ struct MainView: View {
     let settings: () -> Void
 
     private var searching: Bool { model.screen == .list }
-    private var alone: Bool { if case .conversation = model.screen { model.expanded } else { false } }
+    private var alone: Bool { if case .conversation = model.screen { model.expanded || model.shellIsFull } else { false } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -68,7 +68,7 @@ struct MainView: View {
 
     private var rule: some View { Rectangle().fill(Theme.rule).frame(height: 1) }
     private var expand: some View {
-        IconButton(icon: "sidebar.left", key: "⌘E", help: model.expanded ? "Show the list" : "Hide the list", lit: false) { model.expanded.toggle() }
+        IconButton(icon: "sidebar.left", key: "⌘E", help: alone ? "Show the list" : "Hide the list", lit: false) { model.toggleList() }
     }
     private var pinButton: some View {
         IconButton(icon: model.pinned ? "pin.fill" : "pin", key: "⌘P", help: model.pinned ? "Unpin" : "Keep on top", lit: model.pinned, action: pin)
@@ -103,8 +103,11 @@ struct MainView: View {
             if case .elsewhere(let e, let app) = model.screen {
                 ElsewhereView(model: model, thread: e, app: app)
             } else {
-                ClaudeView(model: model, thread: t).id(t.id).frame(minHeight: 120)
-                if let session = model.sessions[t.id], !session.running {
+                let full = model.shellIsFull
+                // Out of sight it stays as it is: gone, it would take the keyboard when it comes back
+                ClaudeView(model: model, thread: t).id(t.id)
+                    .frame(minHeight: full ? 0 : 120, maxHeight: full ? 0 : .infinity).opacity(full ? 0 : 1).allowsHitTesting(!full)
+                if !full, let session = model.sessions[t.id], !session.running {
                     HStack {
                         Text("Claude stopped\(session.exitCode.map { " (code \($0))" } ?? "").")
                         Text("⏎ starts it again.").foregroundStyle(Theme.quiet)
@@ -391,7 +394,7 @@ private struct ClaudeView: View {
         let starts = model.startsByLooking(thread) || model.opening == thread.id
         ZStack {
             if let session {
-                TerminalHost(terminal: session.terminal, takesKeys: { model.screen != .list }, resized: { model.lastSize = $0 })
+                TerminalHost(terminal: session.terminal, takesKeys: { model.screen != .list && !(model.shell != nil && model.shellTakesKeys) }, resized: { model.lastSize = $0 })
                     .opacity(session.drawn ? 1 : 0)
             } else if thread.pid != nil {
                 ElsewhereView(model: model, thread: thread, app: app, back: false)

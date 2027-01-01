@@ -73,6 +73,15 @@ enum SelfTest {
                             try? await Task.sleep(for: .milliseconds(40))
                         }
                     }
+                case "shellheight": UserDefaults.standard.set(Double(arg) ?? 240, forKey: "shellHeight")
+                case "pull":
+                    // From a spot, counted from the window's top left, this far up
+                    let at = arg.split(separator: ",").compactMap { Double($0) }, top = panel.frame.height
+                    for (k, up) in [(NSEvent.EventType.leftMouseDown, 0), (.leftMouseDragged, at[2] / 2), (.leftMouseDragged, at[2]), (.leftMouseUp, at[2])] {
+                        if let e = NSEvent.mouseEvent(with: k, location: NSPoint(x: at[0], y: top - at[1] + up), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.postEvent(e, atStart: false) }
+                        try? await Task.sleep(for: .milliseconds(60))
+                    }
+                    print("pulled at", arg, "height:", UserDefaults.standard.double(forKey: "shellHeight"))
                 case "copies": print("clipboard changes:", NSPasteboard.general.changeCount)
                 case "top": print(arg, (panel.firstResponder as? ClaudeTerminal)?.visibleRowsText(3..<4).first ?? "-")
                 case "caret": print(arg, (panel.firstResponder as? ClaudeTerminal)?.look().map { "caret \($0.cursor.col),\($0.cursor.row)" } ?? "no prompt")

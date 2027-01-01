@@ -667,20 +667,21 @@ struct SetupView: View {
     }
 }
 
-/// A shell under the conversation. Its bar drags to make it higher or lower.
+/// A shell under the conversation. Its top edge and bar drag to make it higher or lower.
 struct ShellPane: View {
     let model: AppModel
     let thread: Thread
     let shell: Session
     @AppStorage("shellHeight") private var height = 240.0
-    @State private var from: Double?
+    @State private var shown = 240.0
+    @State private var from = 240.0
 
     var body: some View {
-        let folders = model.shellFolders(of: thread)
+        let folders = model.shellFolders(of: thread), full = model.shellIsFull
         VStack(spacing: 0) {
-            Rectangle().fill(Theme.rule).frame(height: 1)
+            if !full { Rectangle().fill(Theme.rule).frame(height: 1) }
             HStack(spacing: 4) {
-                Image(systemName: "terminal").font(.system(size: 11)).foregroundStyle(Theme.quiet).padding(.trailing, 4)
+                Image(systemName: "terminal").font(.system(size: 11)).foregroundStyle(Theme.quiet).padding(.trailing, 4).allowsHitTesting(false)
                 ForEach(folders, id: \.dir) { f in
                     Button { model.showShell(f.dir, of: thread.id) } label: {
                         Text(f.name).font(.system(size: 12, weight: f.dir == shell.folder ? .semibold : .regular))
@@ -693,7 +694,8 @@ struct ShellPane: View {
                 }
                 Spacer()
                 HStack(spacing: 16) {
-                    if folders.count > 1 { Hint(key: "⇧⌘S", what: "Next repo") }
+                    if folders.count > 1 { Hint(key: "⇧⌘S", what: "Next repo").allowsHitTesting(false) }
+                    Button { model.toggleFullShell() } label: { Hint(key: "⇧⌘F", what: full ? "Exit full screen" : "Full screen").contentShape(Rectangle()) }
                     Button { model.focus(shell.terminal); model.toggleShell() } label: { Hint(key: "⌘S", what: "Hide").contentShape(Rectangle()) }
                 }
                 .font(.system(size: 12))
@@ -701,20 +703,56 @@ struct ShellPane: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 16)
             .frame(height: 30)
+            .background { if !full { grip } }
             .background(SwiftUI.Color.white.opacity(0.04))
-            .contentShape(Rectangle())
-            .onHover { if $0 { NSCursor.resizeUpDown.push() } else { NSCursor.pop() } }
-            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
-                .onChanged { d in
-                    let start = from ?? height
-                    from = start
-                    height = min(max(start - d.translation.height, 90), 700)
-                }
-                .onEnded { _ in from = nil })
+            .overlay(alignment: .top) { if !full { Capsule().fill(SwiftUI.Color.white.opacity(0.22)).frame(width: 36, height: 3).padding(.top, 4).allowsHitTesting(false) } }
             TerminalHost(terminal: shell.terminal, takesKeys: { model.shellTakesKeys })
         }
-        .frame(minHeight: 100, idealHeight: height, maxHeight: height)
+        // Over the line, and a little into the conversation
+        .overlay(alignment: .top) { if !full { grip.frame(height: 11).offset(y: -6) } }
+        .frame(minHeight: 100, idealHeight: height, maxHeight: full ? .infinity : height)
+        .onGeometryChange(for: Double.self) { $0.size.height } action: { shown = $0 }
     }
+
+    /// From what's shown: with little room that's less than what was asked for.
+    private var grip: some View {
+        Grip(began: { from = shown }, moved: { height = max(from + $0, 100) }, ended: { height = min(height, shown) })
+    }
+}
+
+/// An edge to drag up and down. SwiftUI's own gestures miss the first click in a window without the
+/// keyboard, and the terminals next to it set the pointer back.
+struct Grip: NSViewRepresentable {
+    let began: () -> Void, moved: (Double) -> Void, ended: () -> Void
+
+    final class Handle: NSView {
+        var grip: Grip?
+        private var start = 0.0
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+        }
+        override func cursorUpdate(with _: NSEvent) { NSCursor.resizeUpDown.set() }
+        override func mouseEntered(with _: NSEvent) { NSCursor.resizeUpDown.set() }
+        override func mouseMoved(with _: NSEvent) { NSCursor.resizeUpDown.set() }
+        override func mouseExited(with _: NSEvent) { NSCursor.arrow.set() }
+        override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func mouseDown(with event: NSEvent) {
+            start = event.locationInWindow.y
+            grip?.began()
+        }
+        override func mouseDragged(with event: NSEvent) {
+            NSCursor.resizeUpDown.set()
+            grip?.moved(event.locationInWindow.y - start)
+        }
+        override func mouseUp(with _: NSEvent) { grip?.ended() }
+    }
+
+    func makeNSView(context _: Context) -> Handle { Handle() }
+    func updateNSView(_ v: Handle, context _: Context) { v.grip = self }
 }
 
 /// Shows a session's terminal, which outlives this view: Claude keeps running while you search.
