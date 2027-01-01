@@ -40,6 +40,8 @@ public enum Hook {
             || i?.notification_type == nil && i?.message?.localizedCaseInsensitiveContains("waiting for your input") == true { return }
         let file = paths.status.appending(path: thread.replacingOccurrences(of: "/", with: "_") + ".json")
         let last = try? JSONDecoder().decode(StatusRecord.self, from: Data(contentsOf: file))
+        // Deleted while its Claude was still stopping
+        if i?.hook_event_name == "SessionEnd", last == nil { return }
         let known = last?.session ?? ""
         switch i?.hook_event_name {
         case "PreToolUse": if let c = command(input) { Making.begin(c.command, use: c.use, thread: thread, paths: paths) }

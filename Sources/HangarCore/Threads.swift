@@ -200,7 +200,9 @@ public final class ThreadStore: @unchecked Sendable {
 
         if let start {
             let started = Dictionary(work.filter { $0.started && $0.root == start }.map { ($0.thread, $0) }, uniquingKeysWith: { a, _ in a })
-            for name in Set(made.keys).union(started.keys) where !known.contains(name) {
+            // Claude may remove its worktrees after merging: what was said stays until you delete it
+            let talked = status.keys.filter { !$0.hasPrefix("chat:") && !$0.hasPrefix("review:") && session($0, own: nil, folder: start) != nil }
+            for name in Set(made.keys).union(started.keys).union(talked) where !known.contains(name) {
                 let wts = made[name] ?? [], w = started[name]
                 let s = session(name, own: nil, folder: start)
                 let f = facts(s, start)

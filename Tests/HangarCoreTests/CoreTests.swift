@@ -323,6 +323,32 @@ private func thread(_ title: String, _ state: AgentState = .stopped, at: Double 
     #expect(all.first?.label == "Later")
 }
 
+@Test func aTicketOutlivesItsWorktrees() throws {
+    let p = try tempHome(), root = p.home.appending(path: "projects").path, wt = root + "/app.worktrees/abc-1"
+    try sh("""
+    git init -q -b main '\(root)/app'; cd '\(root)/app'; git config user.name t; git config user.email t@t; git commit -q --allow-empty -m x
+    git worktree add -q -b abc-1 '\(wt)'; git worktree add -q -b abc-2 '\(root)/app.worktrees/abc-2'
+    """)
+    let store = ThreadStore(paths: p); try store.setStart(root)
+    func say(_ event: String, _ ticket: String, _ session: String) throws {
+        Hook.record(try #require(Hook.events[event]), thread: ticket, input: Data(#"{"session_id":"\#(session)","hook_event_name":"\#(event)"}"#.utf8), paths: p)
+    }
+    try write("{}", p.transcript(session: "s", folder: root))
+    try say("UserPromptSubmit", "ABC-1", "s"); try say("Stop", "ABC-1", "s")
+    // Nothing was said in this one
+    try say("SessionStart", "ABC-2", "empty")
+    try sh("cd '\(root)/app' && git worktree remove '\(wt)' && git worktree remove ../app.worktrees/abc-2")
+
+    let left = store.threads(running: ["ABC-1": 1])
+    #expect(left.map(\.id) == ["ABC-1"] && left.first?.ready == true && left.first?.session == "s" && left.first?.worktrees == [])
+    #expect(store.threads(running: [:]).map(\.id) == ["ABC-1"])
+
+    // Deleted it stays gone, also when its Claude reports its end late
+    #expect(Removal.plan(try #require(left.first), heads: [:]).run(paths: p, heads: [:]) == nil)
+    try say("SessionEnd", "ABC-1", "s")
+    #expect(store.threads(running: [:]).isEmpty)
+}
+
 @Test func reviewsAreListedAndDeletedWithWhatTheyLeft() throws {
     let p = try tempHome(), root = p.home.appending(path: "projects").path, wt = root + "/app.worktrees/review-pr-7"
     try sh("""

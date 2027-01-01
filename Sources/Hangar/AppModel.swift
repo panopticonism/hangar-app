@@ -1133,7 +1133,9 @@ final class AppModel {
     /// A chat can go on after its pull request, so only tickets and reviews finish.
     private func isFinished(_ t: Thread) -> Bool {
         if let r = t.review { return pullRequests[r.url].map { !$0.isOpen } ?? false }
-        return !t.worktrees.isEmpty && changes(of: t) == 0 && lines(of: t).allSatisfy { $0.pullRequest.map { !$0.isOpen } ?? false }
+        // Its worktrees are gone. One that was started without any may still have to get them
+        if t.worktrees.isEmpty { return t.about == nil && t.prURL.flatMap { pullRequests[$0] }.map { !$0.isOpen } ?? false }
+        return changes(of: t) == 0 && lines(of: t).allSatisfy { $0.pullRequest.map { !$0.isOpen } ?? false }
     }
 
     func askToCleanUp() {
